@@ -22,7 +22,7 @@ public static class LaunchArguments
     /// </summary>
     public static string[] ForMapEditor(string[] resources) =>
     [
-        // resources only; the editor has no use for the service endpoints
+        // resources, and no service endpoints; the editor has no use for them
         $"-mod {string.Join(";", resources)}",
 
         "-controlplane"
