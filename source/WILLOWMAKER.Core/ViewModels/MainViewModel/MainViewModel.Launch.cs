@@ -414,23 +414,15 @@ public partial class MainViewModel : ObservableObject
 
             WriteCustomConfiguration();
 
-            string[] resources = ModStacks.GameClient;
-
-            Log(LogCategory.Parameters, $"-mod {string.Join(";", resources)}");
-
             // The Portal Keeps "localhost", Unlike The Master Server's Address, Since Its Development Certificate Names "localhost"
             string? userPortal = ResolveActiveUserPortalAddress();
 
-            Log(LogCategory.Parameters, userPortal is null ? "No User Portal Is Set, So The Login Screen's Account Buttons Will Say So" : $"-userportal {userPortal}");
+            string[] arguments = LaunchArguments.ForGameClient(address, userPortal, ModStacks.GameClient);
 
-            string[] arguments =
-            [
-                // services
-                .. ServiceArguments.For(address, userPortal),
+            Log(LogCategory.Parameters, string.Join(' ', arguments));
 
-                // resources
-                $"-mod {string.Join(";", resources)}"
-            ];
+            if (userPortal is null)
+                Log(LogCategory.Parameters, "No User Portal Is Set, So The Login Screen's Account Buttons Will Say So");
 
             await LaunchProcessAndExit(executable, arguments);
         }
@@ -512,15 +504,9 @@ public partial class MainViewModel : ObservableObject
             if (await CheckPrerequisites() is false)
                 return;
 
-            string[] resources = ModStacks.MapEditor;
+            string[] arguments = LaunchArguments.ForMapEditor(ModStacks.MapEditor);
 
-            Log(LogCategory.Parameters, $"-mod {string.Join(";", resources)}");
-
-            string[] arguments =
-            [
-                // resources only; the editor has no use for the service endpoints
-                $"-mod {string.Join(";", resources)}"
-            ];
+            Log(LogCategory.Parameters, string.Join(' ', arguments));
 
             await LaunchProcessAndExit(executable, arguments);
         }
