@@ -6,14 +6,15 @@ namespace WILLOWMAKER.Core.Services;
 public static class ServiceArguments
 {
     /// <summary>
-    ///     The arguments that point each service at the master server's address, followed by the user portal's address when there is one.
+    ///     The arguments that point each service at the master server's address, followed by the switch that makes the game client reach them over HTTPS when the master server uses it, and by the user portal's address when there is one.
     /// </summary>
-    public static string[] For(string address, string? userPortal = null) =>
+    public static string[] For(string address, bool useHTTPS, string? userPortal = null) =>
     [
         $"-masterserver {address}",
         $"-webserver {address}",
         $"-messageserver {address}",
         $"-ascensionserver {address}",
+        .. useHTTPS ? ["-https"] : Array.Empty<string>(),
         .. string.IsNullOrEmpty(userPortal) ? Array.Empty<string>() : [$"-userportal {userPortal}"]
     ];
 }
