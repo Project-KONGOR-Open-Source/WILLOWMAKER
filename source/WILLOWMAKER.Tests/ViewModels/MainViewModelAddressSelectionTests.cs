@@ -449,11 +449,9 @@ public sealed class MainViewModelAddressSelectionTests
     [Test]
     public async Task Probing_A_Master_Server_Which_Redirects_To_HTTPS_Tells_The_Player_To_Ask_For_HTTPS_Without_Following_The_Redirect_Or_Changing_The_Address()
     {
-        using TcpListener redirectTarget = new (IPAddress.Loopback, 0);
+        await using TestHTTPServer server = new (HttpStatusCode.PermanentRedirect);
 
-        redirectTarget.Start();
-
-        await using TestHTTPServer server = new (HttpStatusCode.PermanentRedirect, redirectTarget: $"https://{redirectTarget.LocalEndpoint}/health");
+        server.RedirectTarget = $"{server.BaseURL.Replace("http://", "https://")}health";
 
         (bool probeSucceeded, bool probeFailed, string statusMessage, string? customMasterServerAddress, string[] arguments) = await HeadlessSession.Dispatch(async () =>
         {
@@ -475,15 +473,43 @@ public sealed class MainViewModelAddressSelectionTests
             await Assert.That(statusMessage).IsEqualTo(@"Master Server Asks For HTTPS: Put ""https://"" In Front Of The Address");
             await Assert.That(customMasterServerAddress).IsEqualTo(server.BaseURL);
             await Assert.That(arguments.Contains("-https")).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task Probing_A_Master_Server_Which_Redirects_To_HTTPS_Elsewhere_Shows_Where_It_Leads_Without_The_Advice_Or_Following_The_Redirect()
+    {
+        using TcpListener redirectTarget = new (IPAddress.Loopback, 0);
+
+        redirectTarget.Start();
+
+        await using TestHTTPServer server = new (HttpStatusCode.Found) { RedirectTarget = $"https://{redirectTarget.LocalEndpoint}/login?token=secret" };
+
+        string statusMessage = await HeadlessSession.Dispatch(async () =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = server.BaseURL;
+
+            await WaitForProbeResult(viewModel.MasterServerProbe);
+
+            return viewModel.MasterServerProbe.StatusMessage;
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(statusMessage).IsEqualTo($"Master Server Is Unreachable: HTTP 302 (Found), Which Leads To https://{redirectTarget.LocalEndpoint}");
             await Assert.That(redirectTarget.Pending()).IsFalse();
         }
     }
 
     [Test]
-    public async Task Probing_A_Master_Server_Which_Redirects_Elsewhere_Reports_The_Status_Without_Following_The_Redirect()
+    public async Task Probing_A_Master_Server_Which_Redirects_Over_Plain_HTTP_Shows_Where_It_Leads_Without_Following_The_Redirect()
     {
         await using TestHTTPServer redirectTarget = new (HttpStatusCode.OK);
-        await using TestHTTPServer server = new (HttpStatusCode.Found, redirectTarget: redirectTarget.BaseURL);
+        await using TestHTTPServer server = new (HttpStatusCode.Found) { RedirectTarget = redirectTarget.BaseURL };
 
         (bool probeSucceeded, string statusMessage) = await HeadlessSession.Dispatch(async () =>
         {
@@ -501,7 +527,7 @@ public sealed class MainViewModelAddressSelectionTests
         using (Assert.Multiple())
         {
             await Assert.That(probeSucceeded).IsFalse();
-            await Assert.That(statusMessage).IsEqualTo("Master Server Is Unreachable: HTTP 302 (Found)");
+            await Assert.That(statusMessage).IsEqualTo($"Master Server Is Unreachable: HTTP 302 (Found), Which Leads To {redirectTarget.BaseURL.TrimEnd('/')}");
             await Assert.That(redirectTarget.LastRequestMethod).IsNull();
         }
     }
@@ -510,7 +536,7 @@ public sealed class MainViewModelAddressSelectionTests
     public async Task Probing_A_CDN_Which_Redirects_Follows_The_Redirect_As_The_Downloads_Do()
     {
         await using TestHTTPServer redirectTarget = new (HttpStatusCode.OK);
-        await using TestHTTPServer server = new (HttpStatusCode.Found, redirectTarget: redirectTarget.BaseURL);
+        await using TestHTTPServer server = new (HttpStatusCode.Found) { RedirectTarget = redirectTarget.BaseURL };
 
         bool probeSucceeded = await HeadlessSession.Dispatch(async () =>
         {

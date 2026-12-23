@@ -104,8 +104,15 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
             succeeded = response.IsSuccessStatusCode;
             result    = $"HTTP {(int) response.StatusCode} ({response.StatusCode})";
 
-            if (IsRedirectFromPlainHTTPToHTTPS(request, response))
-                advice = failureDetail = $@"{subject} Asks For HTTPS: Put ""https://"" In Front Of The Address";
+            // The Rest Of A Redirect's Target Can Hold A Token, So Only Its Scheme, Its Host, And Its Port Are Shown And Logged
+            if (request.RequestUri is Uri requestURL && ReadRedirectTarget(requestURL, response) is Uri targetURL)
+            {
+                if (RedirectAsksForHTTPS(requestURL, targetURL))
+                    advice = failureDetail = $@"{subject} Asks For HTTPS: Put ""https://"" In Front Of The Address";
+
+                else
+                    result += $", Which Leads To {targetURL.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)}";
+            }
         }
 
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -128,10 +135,22 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
         log(succeeded ? $"INIT: {subject} Probe Succeeded: {result}" : $"WARN: {subject} Probe Failed: {result}" + (failureDetail is null ? string.Empty : $" :: {failureDetail}"));
     }
 
-    private static bool IsRedirectFromPlainHTTPToHTTPS(HttpRequestMessage request, HttpResponseMessage response)
-        => (int) response.StatusCode is >= 300 and < 400
-            && request.RequestUri?.Scheme == Uri.UriSchemeHttp
-            && response.Headers.Location is { IsAbsoluteUri: true } location && location.Scheme == Uri.UriSchemeHttps;
+    private static Uri? ReadRedirectTarget(Uri requestURL, HttpResponseMessage response)
+    {
+        if ((int) response.StatusCode is < 300 or >= 400 || response.Headers.Location is not Uri location)
+            return null;
+
+        return Uri.TryCreate(requestURL, location, out Uri? targetURL) ? targetURL : null;
+    }
+
+    /// <summary>
+    ///     Determines whether a redirect leads from plain HTTP to HTTPS at the same host and port, so that asking for HTTPS is all that is missing.
+    ///     The default port of plain HTTP and the default port of HTTPS count as the same port, since an address without a port means either.
+    /// </summary>
+    internal static bool RedirectAsksForHTTPS(Uri requestURL, Uri targetURL)
+        => requestURL.Scheme == Uri.UriSchemeHttp && targetURL.Scheme == Uri.UriSchemeHttps
+            && requestURL.IdnHost.Equals(targetURL.IdnHost, StringComparison.OrdinalIgnoreCase)
+            && (requestURL.IsDefaultPort ? targetURL.IsDefaultPort : requestURL.Port == targetURL.Port);
 
     // The Status Message Has Room For A Short Reason Only, So The Common Network Failures Are Described Briefly; The Full Exception Message Is Written To The Log Instead
     private static string DescribeFailure(Exception exception) => exception switch

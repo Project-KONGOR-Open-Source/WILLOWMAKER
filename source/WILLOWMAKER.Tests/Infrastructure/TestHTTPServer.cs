@@ -15,17 +15,22 @@ public sealed class TestHTTPServer : IAsyncDisposable
 
     public string? LastRequestPath { get; private set; }
 
-    public TestHTTPServer(HttpStatusCode statusCode, TimeSpan responseDelay = default, string? redirectTarget = null)
+    /// <summary>
+    ///     The target which the answers redirect to, or <see langword="null"/> for answers which name none.
+    /// </summary>
+    public string? RedirectTarget { get; set; }
+
+    public TestHTTPServer(HttpStatusCode statusCode, TimeSpan responseDelay = default)
     {
         BaseURL = $"http://127.0.0.1:{GetAvailablePort()}/";
 
         Listener.Prefixes.Add(BaseURL);
         Listener.Start();
 
-        ListenTask = Task.Run(() => Listen(statusCode, responseDelay, redirectTarget));
+        ListenTask = Task.Run(() => Listen(statusCode, responseDelay));
     }
 
-    private async Task Listen(HttpStatusCode statusCode, TimeSpan responseDelay, string? redirectTarget)
+    private async Task Listen(HttpStatusCode statusCode, TimeSpan responseDelay)
     {
         while (Listener.IsListening)
         {
@@ -46,11 +51,11 @@ public sealed class TestHTTPServer : IAsyncDisposable
             LastRequestPath   = context.Request.Url?.AbsolutePath;
 
             // Each Request Is Answered Independently, So That A Delayed Response Does Not Hold Up The Requests Which Follow It
-            _ = Respond(context, statusCode, responseDelay, redirectTarget);
+            _ = Respond(context, statusCode, responseDelay);
         }
     }
 
-    private static async Task Respond(HttpListenerContext context, HttpStatusCode statusCode, TimeSpan responseDelay, string? redirectTarget)
+    private async Task Respond(HttpListenerContext context, HttpStatusCode statusCode, TimeSpan responseDelay)
     {
         try
         {
@@ -58,8 +63,8 @@ public sealed class TestHTTPServer : IAsyncDisposable
 
             context.Response.StatusCode = (int) statusCode;
 
-            if (redirectTarget is not null)
-                context.Response.RedirectLocation = redirectTarget;
+            if (RedirectTarget is not null)
+                context.Response.RedirectLocation = RedirectTarget;
 
             context.Response.Close();
         }
