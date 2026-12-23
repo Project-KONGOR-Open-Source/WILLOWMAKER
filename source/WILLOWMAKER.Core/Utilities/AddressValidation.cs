@@ -57,11 +57,18 @@ public static class AddressValidation
     }
 
     /// <summary>
-    ///     Determines whether the specified raw address is valid for a master server, which is the case for a valid address with no more than one scheme and without a path.
+    ///     Determines whether the specified raw address is valid for a master server, which is the case for a valid address with no more than one scheme, without a path, and with a port after its colon.
     /// </summary>
-    // The Game Client Recognises Requests To The Master Server By Their Host And Port Alone, So An Address With A Path Would Let Some Of Them Go Over Plain HTTP Although HTTPS Was Asked For
     public static bool IsValidMasterServerAddress(string? rawAddress)
-        => IsValidAddress(rawAddress) && ReadMasterServerAddress(rawAddress).HostAndPort.Contains('/') is false;
+    {
+        if (IsValidAddress(rawAddress) is false)
+            return false;
+
+        string hostAndPort = ReadMasterServerAddress(rawAddress).HostAndPort;
+
+        // The Game Client Recognises Requests To The Master Server By Their Host And Port Alone, So An Address With A Path Would Let Some Of Them Go Over Plain HTTP Although HTTPS Was Asked For
+        return hostAndPort.Contains('/') is false && hostAndPort.EndsWith(':') is false;
+    }
 
     /// <summary>
     ///     Determines whether the specified raw address or URL string is syntactically valid for network communication.

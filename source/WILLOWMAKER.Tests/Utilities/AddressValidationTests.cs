@@ -219,6 +219,20 @@ public sealed class AddressValidationTests
     }
 
     [Test]
+    public async Task Is_Valid_Master_Server_Address_Refuses_A_Colon_Without_A_Port_And_Accepts_The_Colons_Of_An_IPv6_Address()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https://host:")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("host:/")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https:")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https:/")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("[::1]")).IsTrue();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("[::1]:5555")).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task Normalise_User_Portal_Address_Drops_The_HTTPS_Scheme_And_Trailing_Slashes()
     {
         using (Assert.Multiple())
