@@ -1,7 +1,7 @@
 namespace WILLOWMAKER.Tests.Infrastructure;
 
 /// <summary>
-///     A minimal loopback HTTP server which answers every request with a fixed status code after an optional delay, and records the most recent request.
+///     A minimal loopback HTTP server which answers every request with a fixed status code, and with a redirect's target when there is one, after an optional delay, and records the most recent request.
 /// </summary>
 public sealed class TestHTTPServer : IAsyncDisposable
 {
@@ -15,17 +15,17 @@ public sealed class TestHTTPServer : IAsyncDisposable
 
     public string? LastRequestPath { get; private set; }
 
-    public TestHTTPServer(HttpStatusCode statusCode, TimeSpan responseDelay = default)
+    public TestHTTPServer(HttpStatusCode statusCode, TimeSpan responseDelay = default, string? redirectTarget = null)
     {
         BaseURL = $"http://127.0.0.1:{GetAvailablePort()}/";
 
         Listener.Prefixes.Add(BaseURL);
         Listener.Start();
 
-        ListenTask = Task.Run(() => Listen(statusCode, responseDelay));
+        ListenTask = Task.Run(() => Listen(statusCode, responseDelay, redirectTarget));
     }
 
-    private async Task Listen(HttpStatusCode statusCode, TimeSpan responseDelay)
+    private async Task Listen(HttpStatusCode statusCode, TimeSpan responseDelay, string? redirectTarget)
     {
         while (Listener.IsListening)
         {
@@ -46,17 +46,21 @@ public sealed class TestHTTPServer : IAsyncDisposable
             LastRequestPath   = context.Request.Url?.AbsolutePath;
 
             // Each Request Is Answered Independently, So That A Delayed Response Does Not Hold Up The Requests Which Follow It
-            _ = Respond(context, statusCode, responseDelay);
+            _ = Respond(context, statusCode, responseDelay, redirectTarget);
         }
     }
 
-    private static async Task Respond(HttpListenerContext context, HttpStatusCode statusCode, TimeSpan responseDelay)
+    private static async Task Respond(HttpListenerContext context, HttpStatusCode statusCode, TimeSpan responseDelay, string? redirectTarget)
     {
         try
         {
             await Task.Delay(responseDelay);
 
             context.Response.StatusCode = (int) statusCode;
+
+            if (redirectTarget is not null)
+                context.Response.RedirectLocation = redirectTarget;
+
             context.Response.Close();
         }
 

@@ -6,7 +6,8 @@ namespace WILLOWMAKER.Core.ViewModels;
 /// </summary>
 /// <param name="subject">The name of what is being probed, as shown in the status messages (e.g. "CDN").</param>
 /// <param name="log">Writes a line to the application log.</param>
-public sealed partial class ConnectivityProbe(string subject, Action<string> log) : ObservableObject
+/// <param name="followsRedirects">Whether a redirect is followed, or is an answer like any other which is not a success.</param>
+public sealed partial class ConnectivityProbe(string subject, Action<string> log, bool followsRedirects) : ObservableObject
 {
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Failed))]
@@ -89,10 +90,11 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
         bool succeeded = false;
         string result;
         string? failureDetail = null;
+        string? advice = null;
 
         try
         {
-            using HttpClient client = new ();
+            using HttpClient client = new (new HttpClientHandler { AllowAutoRedirect = followsRedirects });
             client.DefaultRequestHeaders.UserAgent.ParseAdd($"WILLOWMAKER/{VersionChecker.CurrentVersionDisplay}");
             client.Timeout = TimeSpan.FromSeconds(5);
 
@@ -101,6 +103,9 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
 
             succeeded = response.IsSuccessStatusCode;
             result    = $"HTTP {(int) response.StatusCode} ({response.StatusCode})";
+
+            if (IsRedirectFromPlainHTTPToHTTPS(request, response))
+                advice = failureDetail = $@"{subject} Asks For HTTPS: Put ""https://"" In Front Of The Address";
         }
 
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -115,11 +120,16 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
         }
 
         // The Final State Is Applied Before Anything Is Logged, So That A Failure To Write To The Log Can Neither Leave The Probe In Progress Nor Change Its Result
-        SetState(inProgress: false, succeeded: succeeded, statusMessage: succeeded ? $"{subject} Is Online: {result}" : $"{subject} Is Unreachable: {result}", cancellationToken);
+        SetState(inProgress: false, succeeded: succeeded, statusMessage: succeeded ? $"{subject} Is Online: {result}" : advice ?? $"{subject} Is Unreachable: {result}", cancellationToken);
 
         log($@"INIT: Probing {subject} At ""{probeURL}""");
         log(succeeded ? $"INIT: {subject} Probe Succeeded: {result}" : $"WARN: {subject} Probe Failed: {result}" + (failureDetail is null ? string.Empty : $" :: {failureDetail}"));
     }
+
+    private static bool IsRedirectFromPlainHTTPToHTTPS(HttpRequestMessage request, HttpResponseMessage response)
+        => (int) response.StatusCode is >= 300 and < 400
+            && request.RequestUri?.Scheme == Uri.UriSchemeHttp
+            && response.Headers.Location is { IsAbsoluteUri: true } location && location.Scheme == Uri.UriSchemeHttps;
 
     // The Status Message Has Room For A Short Reason Only, So The Common Network Failures Are Described Briefly; The Full Exception Message Is Written To The Log Instead
     private static string DescribeFailure(Exception exception) => exception switch
