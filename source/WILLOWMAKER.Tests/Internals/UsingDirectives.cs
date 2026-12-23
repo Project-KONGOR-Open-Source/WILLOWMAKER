@@ -1,6 +1,8 @@
 global using Avalonia;
 global using Avalonia.Controls;
 global using Avalonia.Headless;
+global using Avalonia.LogicalTree;
+global using Avalonia.Media;
 
 global using System.Net;
 global using System.Net.Security;
@@ -15,4 +17,5 @@ global using WILLOWMAKER.Core.Enumerations;
 global using WILLOWMAKER.Core.Services;
 global using WILLOWMAKER.Core.Utilities;
 global using WILLOWMAKER.Core.ViewModels;
+global using WILLOWMAKER.Core.Views;
 global using WILLOWMAKER.Tests.Infrastructure;
