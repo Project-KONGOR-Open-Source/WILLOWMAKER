@@ -284,6 +284,28 @@ public sealed class MainViewModelAddressSelectionTests
     }
 
     [Test]
+    [Arguments("localhost", "127.0.0.1")]
+    [Arguments("LocalHost:5555", "127.0.0.1:5555")]
+    [Arguments("localhost.example.com:5555", "localhost.example.com:5555")]
+    [Arguments("mylocalhost:5555", "mylocalhost:5555")]
+    [Arguments("[::1]:5555", "[::1]:5555")]
+    public async Task The_Game_Client_Gets_The_Loopback_Address_Only_When_Localhost_Is_The_Whole_Host(string customMasterServerAddress, string expectedAddress)
+    {
+        string[] arguments = await HeadlessSession.Dispatch(() =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = customMasterServerAddress;
+
+            return viewModel.BuildServiceArguments();
+        });
+
+        await Assert.That(string.Join('|', arguments)).IsEqualTo(string.Join('|', ServiceArguments.For(expectedAddress, false)));
+    }
+
+    [Test]
     public async Task A_Custom_Master_Server_Address_With_A_Second_Scheme_Is_Invalid_And_Stays_Invalid_When_It_Is_Probed_Immediately()
     {
         (bool masterServerAddressIsValid, string statusMessage) = await HeadlessSession.Dispatch(() =>

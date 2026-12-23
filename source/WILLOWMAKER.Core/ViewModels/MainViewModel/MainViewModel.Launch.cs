@@ -545,7 +545,8 @@ public partial class MainViewModel : ObservableObject
         (string hostAndPort, bool usesHTTPS) = AddressValidation.ReadMasterServerAddress(address);
 
         // The Game Client Does Not Understand "localhost" As A Valid Address, So We Need To Replace It With The Loopback Address "127.0.0.1" For Locally Hosted Master Servers
-        hostAndPort = hostAndPort.Replace("localhost", IPAddress.Loopback.MapToIPv4().ToString());
+        if (hostAndPort.Split(':')[0].Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            hostAndPort = $"{IPAddress.Loopback}{hostAndPort["localhost".Length..]}";
 
         // The Portal Keeps "localhost", Unlike The Master Server's Address, Since Its Development Certificate Names "localhost"
         return ServiceArguments.For(hostAndPort, usesHTTPS, ResolveActiveUserPortalAddress());
