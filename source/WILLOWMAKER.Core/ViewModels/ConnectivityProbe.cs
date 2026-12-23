@@ -115,8 +115,10 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
 
         catch (Exception exception)
         {
-            result        = DescribeFailure(exception);
-            failureDetail = exception.Message;
+            result = DescribeFailure(exception);
+
+            // The Outer Message Of A Refused Secure Connection Only Points At The Innermost One, Which Gives The Reason
+            failureDetail = exception is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } ? exception.GetBaseException().Message : exception.Message;
         }
 
         // The Final State Is Applied Before Anything Is Logged, So That A Failure To Write To The Log Can Neither Leave The Probe In Progress Nor Change Its Result
