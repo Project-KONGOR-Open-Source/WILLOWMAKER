@@ -206,6 +206,19 @@ public sealed class AddressValidationTests
     }
 
     [Test]
+    public async Task Is_Valid_Master_Server_Address_Refuses_A_Path_And_Accepts_A_Trailing_Slash()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https://host/path")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("host/path")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https:/host")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https://host/")).IsTrue();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("http://host:5555/")).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task Normalise_User_Portal_Address_Drops_The_HTTPS_Scheme_And_Trailing_Slashes()
     {
         using (Assert.Multiple())
