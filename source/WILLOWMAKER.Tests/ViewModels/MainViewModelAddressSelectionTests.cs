@@ -337,6 +337,26 @@ public sealed class MainViewModelAddressSelectionTests
     }
 
     [Test]
+    public async Task The_Launch_Log_Shows_No_Service_Arguments_For_An_Address_Which_Is_Refused()
+    {
+        (string loggedBefore, string loggedAfter) = await HeadlessSession.Dispatch(() =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            string loggedBefore = ReadLastLoggedServiceArguments();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = "https://master.example.com/path";
+            viewModel.LogCustomMasterServerAddressCommand.Execute(null);
+
+            return (loggedBefore, ReadLastLoggedServiceArguments());
+        });
+
+        await Assert.That(loggedAfter).IsEqualTo(loggedBefore);
+    }
+
+    [Test]
     public async Task The_Master_Server_Is_Probed_Over_HTTPS_Only_When_The_Game_Client_Reaches_It_Over_HTTPS()
     {
         Dictionary<string, string?> targetURLs = await HeadlessSession.Dispatch(() => CreateIdleViewModel().AvailableMasterServerOptions.ToDictionary(option => option.DisplayText, option => option.TargetURL));
