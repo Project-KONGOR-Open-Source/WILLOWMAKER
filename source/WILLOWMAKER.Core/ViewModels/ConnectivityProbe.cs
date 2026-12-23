@@ -149,8 +149,22 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
     /// </summary>
     internal static bool RedirectAsksForHTTPS(Uri requestURL, Uri targetURL)
         => requestURL.Scheme == Uri.UriSchemeHttp && targetURL.Scheme == Uri.UriSchemeHttps
-            && requestURL.IdnHost.Equals(targetURL.IdnHost, StringComparison.OrdinalIgnoreCase)
+            && HasSameHost(requestURL, targetURL)
             && (requestURL.IsDefaultPort ? targetURL.IsDefaultPort : requestURL.Port == targetURL.Port);
+
+    private static bool HasSameHost(Uri requestURL, Uri targetURL)
+    {
+        try
+        {
+            return requestURL.IdnHost.Equals(targetURL.IdnHost, StringComparison.OrdinalIgnoreCase);
+        }
+
+        catch (UriFormatException)
+        {
+            // An International Name Which Cannot Be Converted Into The Form Which DNS Uses Is Not The Host Which Has Just Answered
+            return false;
+        }
+    }
 
     // The Status Message Has Room For A Short Reason Only, So The Common Network Failures Are Described Briefly; The Full Exception Message Is Written To The Log Instead
     private static string DescribeFailure(Exception exception) => exception switch

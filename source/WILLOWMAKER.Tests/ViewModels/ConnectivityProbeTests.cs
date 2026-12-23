@@ -37,6 +37,7 @@ public sealed class ConnectivityProbeTests
     [Arguments("http://host/health", "https://host/health", true)]
     [Arguments("http://host/health", "https://HOST:443/", true)]
     [Arguments("http://host:5555/health", "https://host:5555/login", true)]
+    [Arguments("http://b\u00FCcher.example/health", "https://xn--bcher-kva.example/health", true)]
     [Arguments("http://host/health", "https://login.example.net/", false)]
     [Arguments("http://example.com/health", "https://www.example.com/health", false)]
     [Arguments("http://host:5555/health", "https://host/health", false)]
@@ -70,6 +71,34 @@ public sealed class ConnectivityProbeTests
         string outcome = await ReadLoggedOutcome($"{server.BaseURL}health");
 
         await Assert.That(outcome).IsEqualTo($"WARN: Master Server Probe Failed: HTTP 302 (Found), Which Leads To {shownTarget}");
+    }
+
+    // .NET Cannot Convert This International Name, Whose Label Ends With A Hyphen, Into The Form Which DNS Uses
+    [Test]
+    public async Task A_Redirect_To_A_Host_Which_Cannot_Be_Read_Is_Logged_With_Its_Status_Like_Any_Other()
+    {
+        using TcpListener listener = new (IPAddress.Loopback, 0);
+
+        listener.Start();
+
+        async Task Serve()
+        {
+            using TcpClient connection = await listener.AcceptTcpClientAsync();
+
+            NetworkStream stream = connection.GetStream();
+
+            // Closing The Connection With The Request Unread Would Reset It Before The Answer Arrives
+            await stream.ReadAtLeastAsync(new byte[4096], 1);
+            await stream.WriteAsync("HTTP/1.1 302 Found\r\nLocation: https://\u00FC-.example/secret?token=secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
+        }
+
+        Task server = Serve();
+
+        string outcome = await ReadLoggedOutcome($"http://{listener.LocalEndpoint}/health");
+
+        await server.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(outcome).IsEqualTo("WARN: Master Server Probe Failed: HTTP 302 (Found), Which Leads To https://\u00FC-.example");
     }
 
     [Test]
