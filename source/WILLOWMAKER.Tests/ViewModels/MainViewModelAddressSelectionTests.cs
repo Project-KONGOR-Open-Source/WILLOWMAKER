@@ -287,7 +287,7 @@ public sealed class MainViewModelAddressSelectionTests
     [Arguments("localhost", "127.0.0.1")]
     [Arguments("LocalHost:5555", "127.0.0.1:5555")]
     [Arguments("localhost.example.com:5555", "localhost.example.com:5555")]
-    [Arguments("mylocalhost:5555", "mylocalhost:5555")]
+    [Arguments("mylocalhost.example.com:5555", "mylocalhost.example.com:5555")]
     [Arguments("[::1]:5555", "[::1]:5555")]
     public async Task The_Game_Client_Gets_The_Loopback_Address_Only_When_Localhost_Is_The_Whole_Host(string customMasterServerAddress, string expectedAddress)
     {

@@ -12,6 +12,9 @@ public static class HeadlessSession
     {
         // The Main View Model Writes Its Log File To The Current Directory, So The Current Directory Is Pinned To The Test Output Directory Regardless Of Where The Tests Are Launched From
         Environment.CurrentDirectory = AppContext.BaseDirectory;
+
+        // The View Models Probe The Official Addresses Which They Select, So Every Request That Would Leave This Computer Goes To The Discard Port Instead, Where Nothing Listens
+        HttpClient.DefaultProxy = new WebProxy(new Uri("http://127.0.0.1:9"), BypassOnLocal: true);
     }
 
     [After(HookType.Assembly)]
