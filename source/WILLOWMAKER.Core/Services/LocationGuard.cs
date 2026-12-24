@@ -47,6 +47,14 @@ public static class LocationGuard
         if (DeploymentManifest.IsDevelopmentBuild)
             return new Result(LocationSafetyVerdict.DevelopmentEnvironment, "Development Environment Detected", []);
 
+        return AssessDirectoryContents(directory);
+    }
+
+    /// <summary>
+    ///     Evaluates the supplied directory as a release build does, by its contents alone.
+    /// </summary>
+    internal static Result AssessDirectoryContents(string directory)
+    {
         string gameExecutableName = DeploymentManifest.HeroesOfNewerthExecutableFileName;
 
         if (File.Exists(Path.Combine(directory, gameExecutableName)))
@@ -68,7 +76,7 @@ public static class LocationGuard
     ///     Subdirectories are always treated as foreign, regardless of their name, because the recognised list is defined in terms of distribution files.
     ///     An empty subdirectory tree (no files at any depth) is omitted from the foreign-entries list because removing it cannot cause data loss.
     /// </summary>
-    private static IReadOnlyList<string> EnumerateForeignEntries(string directory)
+    internal static IReadOnlyList<string> EnumerateForeignEntries(string directory)
     {
         HashSet<string> recognisedNames = new (StringComparer.OrdinalIgnoreCase) { DeploymentManifest.ApplicationExecutableFileName };
 
