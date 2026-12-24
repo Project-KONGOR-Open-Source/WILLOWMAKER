@@ -40,10 +40,10 @@ public sealed class ContentBrokerTests
     private static Manifest CreateManifest(IReadOnlyDictionary<string, byte[]> files)
         => CreateManifest(files.ToDictionary(file => file.Key, file => CreateEntry(file.Value)));
 
-    // The Marker File Is Listed Last, So That The Order Of The Manifest Does Not Bring It First
+    // The Fallback Of The Marker File Is Listed Last, So That The Order Of The Manifest Does Not Bring It First
     private static Dictionary<string, byte[]> CreateDistribution()
     {
-        string[] paths = [ "change_log.txt", DeploymentManifest.HeroesOfNewerthExecutableFileName, "game/resources0.s2z", "game/resources1.s2z", "base/resources1.s2z", DeploymentManifest.FallbackMarkerFilePath ];
+        string[] paths = [ "change_log.txt", DeploymentManifest.MarkerFile, "game/resources0.s2z", "game/resources1.s2z", "base/resources1.s2z", DeploymentManifest.MarkerFileFallback ];
 
         return paths.ToDictionary(path => path, path => Encoding.UTF8.GetBytes($"the distributed content of {path}"));
     }
@@ -323,24 +323,24 @@ public sealed class ContentBrokerTests
     [Test]
     [Arguments(null)]
     [Arguments("the content of another version")]
-    public async Task The_Marker_File_Is_Complete_Before_Any_Other_File_Is_Requested(string? presentContent)
+    public async Task The_Fallback_Of_The_Marker_File_Is_Complete_Before_Any_Other_File_Is_Requested(string? presentContent)
     {
         string directory = CreateTemporaryDirectory();
 
         try
         {
             if (presentContent is not null)
-                WriteFile(directory, DeploymentManifest.FallbackMarkerFilePath, presentContent);
+                WriteFile(directory, DeploymentManifest.MarkerFileFallback, presentContent);
 
             Dictionary<string, byte[]> files = CreateDistribution();
 
-            string markerFilePath = Path.Combine(directory, DeploymentManifest.FallbackMarkerFilePath);
+            string markerFileFallbackPath = Path.Combine(directory, DeploymentManifest.MarkerFileFallback);
 
-            ConcurrentQueue<(string Path, bool MarkerFileIsComplete)> requests = [];
+            ConcurrentQueue<(string Path, bool FallbackIsComplete)> requests = [];
 
             await using TestCDN cdn = new (files)
             {
-                RequestReceived = path => requests.Enqueue((path, File.Exists(markerFilePath) && File.ReadAllBytes(markerFilePath).SequenceEqual(files[DeploymentManifest.FallbackMarkerFilePath])))
+                RequestReceived = path => requests.Enqueue((path, File.Exists(markerFileFallbackPath) && File.ReadAllBytes(markerFileFallbackPath).SequenceEqual(files[DeploymentManifest.MarkerFileFallback])))
             };
 
             SynchronisationSummary summary = await ContentBroker.Synchronise(CreateManifest(files), "was", directory, baseURL: cdn.BaseURL);
@@ -348,8 +348,8 @@ public sealed class ContentBrokerTests
             using (Assert.Multiple())
             {
                 await Assert.That(requests.Count).IsEqualTo(files.Count);
-                await Assert.That(requests.First()).IsEqualTo((DeploymentManifest.FallbackMarkerFilePath, false));
-                await Assert.That(requests.Skip(1).All(request => request.MarkerFileIsComplete)).IsTrue();
+                await Assert.That(requests.First()).IsEqualTo((DeploymentManifest.MarkerFileFallback, false));
+                await Assert.That(requests.Skip(1).All(request => request.FallbackIsComplete)).IsTrue();
                 await Assert.That(summary.FilesDownloaded).IsEqualTo(files.Count);
                 await Assert.That(summary.FilesFailed).IsEqualTo(0);
             }
@@ -362,7 +362,7 @@ public sealed class ContentBrokerTests
     }
 
     [Test]
-    public async Task A_Failed_Marker_File_Starts_No_Other_Transfer_And_Deletes_Nothing()
+    public async Task A_Failed_Fallback_Of_The_Marker_File_Starts_No_Other_Transfer_And_Deletes_Nothing()
     {
         string directory = CreateTemporaryDirectory();
 
@@ -374,7 +374,7 @@ public sealed class ContentBrokerTests
 
             Manifest manifest = CreateManifest(files);
 
-            files.Remove(DeploymentManifest.FallbackMarkerFilePath);
+            files.Remove(DeploymentManifest.MarkerFileFallback);
 
             ConcurrentQueue<string> requests = [];
 
@@ -384,7 +384,7 @@ public sealed class ContentBrokerTests
 
             using (Assert.Multiple())
             {
-                await Assert.That(string.Join(", ", requests)).IsEqualTo(DeploymentManifest.FallbackMarkerFilePath);
+                await Assert.That(string.Join(", ", requests)).IsEqualTo(DeploymentManifest.MarkerFileFallback);
                 await Assert.That(summary.FilesDownloaded).IsEqualTo(0);
                 await Assert.That(summary.FilesDeleted).IsEqualTo(0);
                 await Assert.That(summary.FilesFailed).IsEqualTo(1);
@@ -411,15 +411,15 @@ public sealed class ContentBrokerTests
 
             using CancellationTokenSource interruption = new ();
 
-            // The Launcher Is Closed As Soon As The First File After The Marker File Is Requested
+            // The Launcher Is Closed As Soon As The First File After The Fallback Of The Marker File Is Requested
             await using TestCDN cdn = new (files)
             {
-                RequestReceived = path => { if (path != DeploymentManifest.FallbackMarkerFilePath) interruption.Cancel(); }
+                RequestReceived = path => { if (path != DeploymentManifest.MarkerFileFallback) interruption.Cancel(); }
             };
 
             await Assert.That(async () => await ContentBroker.Synchronise(manifest, "was", directory, baseURL: cdn.BaseURL, parallelTransfers: 1, cancellationToken: interruption.Token)).Throws<OperationCanceledException>();
 
-            bool executableIsPresent = File.Exists(Path.Combine(directory, DeploymentManifest.HeroesOfNewerthExecutableFileName));
+            bool markerFileIsPresent = File.Exists(Path.Combine(directory, DeploymentManifest.MarkerFile));
 
             LocationSafetyVerdict verdict = LocationGuard.AssessDirectoryContents(directory).Verdict;
 
@@ -429,7 +429,7 @@ public sealed class ContentBrokerTests
 
             using (Assert.Multiple())
             {
-                await Assert.That(executableIsPresent).IsFalse();
+                await Assert.That(markerFileIsPresent).IsFalse();
                 await Assert.That(verdict).IsEqualTo(LocationSafetyVerdict.Safe);
                 await Assert.That(summary.FilesDownloaded).IsEqualTo(files.Count - 1);
                 await Assert.That(summary.FilesFailed).IsEqualTo(0);

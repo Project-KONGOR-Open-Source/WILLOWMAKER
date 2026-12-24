@@ -43,10 +43,16 @@ public static class DeploymentManifest
         : throw new PlatformNotSupportedException($@"Unsupported Operating System: {Environment.OSVersion.Platform}");
 
     /// <summary>
-    ///     The relative path of the fallback marker file, by which the location guard recognises an installation that does not have the main marker file, the Heroes Of Newerth executable.
-    ///     The content broker downloads it before any other file, so that a first synchronisation which is interrupted leaves a directory that the location guard recognises.
+    ///     The file by which the location guard recognises an existing installation.
     /// </summary>
-    public const string FallbackMarkerFilePath = "base/resources0.s2z";
+    public static string MarkerFile => HeroesOfNewerthExecutableFileName;
+
+    /// <summary>
+    ///     The file by which the location guard recognises an existing installation when <see cref="MarkerFile"/> is missing.
+    ///     The content broker downloads it before any other file, so that an interrupted first synchronisation leaves a directory which the location guard recognises.
+    ///     <see cref="MarkerFile"/> is not downloaded first, because it is a program which could then be started while the rest of the distribution is still missing.
+    /// </summary>
+    public const string MarkerFileFallback = "base/resources0.s2z";
 
     /// <summary>
     ///     Indicates whether the current build is a development build (any configuration other than Release) rather than a release build (the Release configuration, which is how releases are published).

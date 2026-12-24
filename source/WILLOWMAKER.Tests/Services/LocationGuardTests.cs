@@ -25,13 +25,14 @@ public sealed class LocationGuardTests
     }
 
     [Test]
-    public async Task An_Existing_Installation_Is_Safe()
+    public async Task An_Installation_Is_Safe_By_The_Marker_File()
     {
         string directory = CreateTemporaryDirectory();
 
         try
         {
-            WriteFile(directory, DeploymentManifest.HeroesOfNewerthExecutableFileName);
+            WriteFile(directory, DeploymentManifest.MarkerFile);
+            WriteFile(directory, DeploymentManifest.MarkerFileFallback);
             WriteFile(directory, "game/resources0.s2z");
 
             LocationGuard.Result result = LocationGuard.AssessDirectoryContents(directory);
@@ -39,7 +40,7 @@ public sealed class LocationGuardTests
             using (Assert.Multiple())
             {
                 await Assert.That(result.Verdict).IsEqualTo(LocationSafetyVerdict.Safe);
-                await Assert.That(result.Reason).Contains(DeploymentManifest.HeroesOfNewerthExecutableFileName);
+                await Assert.That(result.Reason).Contains(DeploymentManifest.MarkerFile);
                 await Assert.That(result.ForeignEntries.Count).IsEqualTo(0);
             }
         }
@@ -51,13 +52,13 @@ public sealed class LocationGuardTests
     }
 
     [Test]
-    public async Task An_Installation_Without_The_Executable_Is_Safe_By_The_Fallback_Marker_File()
+    public async Task An_Installation_Without_The_Marker_File_Is_Safe_By_Its_Fallback()
     {
         string directory = CreateTemporaryDirectory();
 
         try
         {
-            WriteFile(directory, DeploymentManifest.FallbackMarkerFilePath);
+            WriteFile(directory, DeploymentManifest.MarkerFileFallback);
             WriteFile(directory, "game/resources0.s2z");
 
             LocationGuard.Result result = LocationGuard.AssessDirectoryContents(directory);
@@ -65,7 +66,7 @@ public sealed class LocationGuardTests
             using (Assert.Multiple())
             {
                 await Assert.That(result.Verdict).IsEqualTo(LocationSafetyVerdict.Safe);
-                await Assert.That(result.Reason).Contains(DeploymentManifest.FallbackMarkerFilePath);
+                await Assert.That(result.Reason).Contains(DeploymentManifest.MarkerFileFallback);
                 await Assert.That(result.ForeignEntries.Count).IsEqualTo(0);
             }
         }
