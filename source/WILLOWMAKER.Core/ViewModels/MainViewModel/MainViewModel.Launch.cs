@@ -4,7 +4,7 @@ public partial class MainViewModel : ObservableObject
 {
     public IReadOnlyList<AddressSelectItem> AvailableMasterServerOptions { get; } =
     [
-        new () { DisplayText = "api.kongor.net", TargetURL = "api.kongor.net" },
+        new () { DisplayText = "api.kongor.net", TargetURL = "https://api.kongor.net" },
         new () { DisplayText = "localhost:5555", TargetURL = "localhost:5555" },
         new () { DisplayText = "Custom Address ...", TargetURL = null }
     ];
@@ -104,12 +104,14 @@ public partial class MainViewModel : ObservableObject
             MasterServerAddressIsValid = true;
 
             ScheduleMasterServerProbe(newValue.TargetURL, ProbeDebounceDelay);
-
-            LogLaunchParameters();
         }
 
         PopulateCDNOptions(newValue);
         PopulateUserPortalOptions(newValue);
+
+        // The Launch Parameters Include The User Portal, Which Is Only Known Once The Options For The Selected Master Server Are Populated
+        if (newValue.IsCustom is false)
+            LogLaunchParameters();
     }
 
     partial void OnCustomMasterServerAddressChanged(string? oldValue, string? newValue)
@@ -122,7 +124,7 @@ public partial class MainViewModel : ObservableObject
 
     private void ValidateAndProbeCustomMasterServerAddress()
     {
-        MasterServerAddressIsValid = AddressValidation.IsValidAddress(CustomMasterServerAddress);
+        MasterServerAddressIsValid = AddressValidation.IsValidMasterServerAddress(CustomMasterServerAddress);
 
         if (MasterServerAddressIsValid)
             ScheduleMasterServerProbe(CustomMasterServerAddress, ProbeDebounceDelay);
@@ -328,7 +330,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void TriggerImmediateMasterServerProbe()
     {
-        if (AddressValidation.IsValidAddress(ActiveMasterServerAddress))
+        if (AddressValidation.IsValidMasterServerAddress(ActiveMasterServerAddress))
             ScheduleMasterServerProbe(ActiveMasterServerAddress, TimeSpan.Zero);
     }
 
@@ -339,12 +341,12 @@ public partial class MainViewModel : ObservableObject
             ScheduleCDNProbe(ActiveCDNAddress, TimeSpan.Zero);
     }
 
-    // The Game Client Talks To The Master Server Over Plain HTTP, So An Address Without A Scheme Is Probed Over HTTP Too, At The Master Server's Health Endpoint
-    private static string BuildMasterServerProbeURL(string address)
+    // The Probe Reaches The Master Server As The Game Client Does, Over HTTPS Or Over Plain HTTP, At The Master Server's Health Endpoint
+    internal static string BuildMasterServerProbeURL(string address)
     {
-        string baseURL = address.Contains("://", StringComparison.Ordinal) ? address : $"http://{address}";
+        (string hostAndPort, bool usesHTTPS) = AddressValidation.ReadMasterServerAddress(address);
 
-        return $"{baseURL.TrimEnd('/')}/health";
+        return $"{(usesHTTPS ? "https" : "http")}://{hostAndPort}/health";
     }
 
     private string? ActiveMasterServerAddress => SelectedMasterServerAddressItem?.IsCustom is true ? CustomMasterServerAddress : SelectedMasterServerAddressItem?.TargetURL;
@@ -370,15 +372,7 @@ public partial class MainViewModel : ObservableObject
         => AddressValidation.NormaliseCDNURL(ActiveCDNAddress);
 
     private void LogLaunchParameters()
-    {
-        string address = ActiveMasterServerAddress ?? throw new NullReferenceException("Master Server Address Is NULL");
-
-        // The Game Client Does Not Understand "localhost" As A Valid Address, So We Need To Replace It With The Loopback Address "127.0.0.1" For Locally Hosted Master Servers
-        // We Also Want To Wait Until Reaching The Colon Before Replacing The Local IP Address, Otherwise "localhost" Appears In The Log With The "t" Missing From The End
-        address = address.Replace("localhost" + ":", IPAddress.Loopback.MapToIPv4() + ":");
-
-        Log(LogCategory.Parameters, string.Join(' ', ServiceArguments.For(address)));
-    }
+        => Log(LogCategory.Parameters, string.Join(' ', BuildServiceArguments()));
 
     [RelayCommand]
     private Task LaunchGameClient()
@@ -410,18 +404,13 @@ public partial class MainViewModel : ObservableObject
             if (await CheckPrerequisites() is false)
                 return;
 
-            string address = BuildMasterServerAddress();
+            string[] arguments = LaunchArguments.ForGameClient(BuildServiceArguments(), ModStacks.GameClient);
 
             WriteCustomConfiguration();
 
-            // The Portal Keeps "localhost", Unlike The Master Server's Address, Since Its Development Certificate Names "localhost"
-            string? userPortal = ResolveActiveUserPortalAddress();
-
-            string[] arguments = LaunchArguments.ForGameClient(address, userPortal, ModStacks.GameClient);
-
             Log(LogCategory.Parameters, string.Join(' ', arguments));
 
-            if (userPortal is null)
+            if (ResolveActiveUserPortalAddress() is null)
                 Log(LogCategory.Parameters, "No User Portal Is Set, So The Login Screen's Account Buttons Will Say So");
 
             await LaunchProcessAndExit(executable, arguments);
@@ -546,12 +535,21 @@ public partial class MainViewModel : ObservableObject
         return true;
     }
 
-    private string BuildMasterServerAddress()
+    /// <summary>
+    ///     The service arguments the game client is started with, for the selected master server and user portal, which are also the ones shown in the log.
+    /// </summary>
+    internal string[] BuildServiceArguments()
     {
         string address = ActiveMasterServerAddress ?? throw new NullReferenceException("Master Server Address Is NULL");
 
+        (string hostAndPort, bool usesHTTPS) = AddressValidation.ReadMasterServerAddress(address);
+
         // The Game Client Does Not Understand "localhost" As A Valid Address, So We Need To Replace It With The Loopback Address "127.0.0.1" For Locally Hosted Master Servers
-        return address.Replace("localhost", IPAddress.Loopback.MapToIPv4().ToString());
+        if (hostAndPort.Split(':')[0].Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            hostAndPort = $"{IPAddress.Loopback}{hostAndPort["localhost".Length..]}";
+
+        // The Portal Keeps "localhost", Unlike The Master Server's Address, Since Its Development Certificate Names "localhost"
+        return ServiceArguments.For(hostAndPort, usesHTTPS, ResolveActiveUserPortalAddress());
     }
 
     private void WriteCustomConfiguration()

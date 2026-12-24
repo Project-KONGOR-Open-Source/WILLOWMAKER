@@ -23,7 +23,7 @@ public sealed class MainViewModelAddressSelectionTests
         using (Assert.Multiple())
         {
             await Assert.That(options.SequenceEqual(["api.kongor.net", "localhost:5555", "Custom Address ..."])).IsTrue();
-            await Assert.That(selectedOption).IsEqualTo("api.kongor.net");
+            await Assert.That(selectedOption).IsEqualTo("https://api.kongor.net");
             await Assert.That(customMasterServerAddressFieldIsShown).IsFalse();
         }
     }
@@ -238,6 +238,161 @@ public sealed class MainViewModelAddressSelectionTests
     }
 
     [Test]
+    public async Task The_Official_Master_Server_Starts_The_Game_Client_With_HTTPS_And_The_Local_One_Without_It()
+    {
+        (string[] officialArguments, string[] localArguments) = await HeadlessSession.Dispatch(() =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            string[] officialArguments = viewModel.BuildServiceArguments();
+
+            SelectMasterServer(viewModel, "localhost:5555");
+
+            return (officialArguments, viewModel.BuildServiceArguments());
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(string.Join('|', officialArguments)).IsEqualTo("-masterserver api.kongor.net|-webserver api.kongor.net|-messageserver api.kongor.net|-ascensionserver api.kongor.net|-https|-userportal portal.kongor.net");
+            await Assert.That(string.Join('|', localArguments)).IsEqualTo("-masterserver 127.0.0.1:5555|-webserver 127.0.0.1:5555|-messageserver 127.0.0.1:5555|-ascensionserver 127.0.0.1:5555|-userportal localhost:5557");
+        }
+    }
+
+    [Test]
+    [Arguments("master.example.com:5555", "-masterserver master.example.com:5555|-webserver master.example.com:5555|-messageserver master.example.com:5555|-ascensionserver master.example.com:5555")]
+    [Arguments("http://master.example.com:5555/", "-masterserver master.example.com:5555|-webserver master.example.com:5555|-messageserver master.example.com:5555|-ascensionserver master.example.com:5555")]
+    [Arguments("HTTPS://master.example.com/", "-masterserver master.example.com|-webserver master.example.com|-messageserver master.example.com|-ascensionserver master.example.com|-https")]
+    [Arguments("https://localhost:5558", "-masterserver 127.0.0.1:5558|-webserver 127.0.0.1:5558|-messageserver 127.0.0.1:5558|-ascensionserver 127.0.0.1:5558|-https")]
+    public async Task A_Custom_Master_Server_Starts_The_Game_Client_Without_Its_Scheme_And_With_HTTPS_Only_When_That_Is_The_Scheme(string customMasterServerAddress, string expectedArguments)
+    {
+        (bool masterServerAddressIsValid, string[] arguments) = await HeadlessSession.Dispatch(() =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = customMasterServerAddress;
+
+            return (viewModel.MasterServerAddressIsValid, viewModel.BuildServiceArguments());
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(masterServerAddressIsValid).IsTrue();
+            await Assert.That(string.Join('|', arguments)).IsEqualTo(expectedArguments);
+        }
+    }
+
+    [Test]
+    [Arguments("localhost", "127.0.0.1")]
+    [Arguments("LocalHost:5555", "127.0.0.1:5555")]
+    [Arguments("localhost.example.com:5555", "localhost.example.com:5555")]
+    [Arguments("mylocalhost.example.com:5555", "mylocalhost.example.com:5555")]
+    [Arguments("[::1]:5555", "[::1]:5555")]
+    public async Task The_Game_Client_Gets_The_Loopback_Address_Only_When_Localhost_Is_The_Whole_Host(string customMasterServerAddress, string expectedAddress)
+    {
+        string[] arguments = await HeadlessSession.Dispatch(() =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = customMasterServerAddress;
+
+            return viewModel.BuildServiceArguments();
+        });
+
+        await Assert.That(string.Join('|', arguments)).IsEqualTo(string.Join('|', ServiceArguments.For(expectedAddress, false)));
+    }
+
+    [Test]
+    public async Task A_Custom_Master_Server_Address_With_A_Second_Scheme_Is_Invalid_And_Stays_Invalid_When_It_Is_Probed_Immediately()
+    {
+        (bool masterServerAddressIsValid, string statusMessage) = await HeadlessSession.Dispatch(() =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = "https://https://master.example.com";
+            viewModel.TriggerImmediateMasterServerProbeCommand.Execute(null);
+
+            return (viewModel.MasterServerAddressIsValid, viewModel.MasterServerProbe.StatusMessage);
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(masterServerAddressIsValid).IsFalse();
+            await Assert.That(statusMessage).IsEqualTo("Invalid Master Server Address");
+        }
+    }
+
+    [Test]
+    public async Task The_Launch_Log_Shows_The_Service_Arguments_Which_The_Game_Client_Gets()
+    {
+        (string logged, string[] arguments)[] launches = await HeadlessSession.Dispatch(() =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            (string, string[]) official = (ReadLastLoggedServiceArguments(), viewModel.BuildServiceArguments());
+
+            SelectMasterServer(viewModel, "localhost:5555");
+
+            (string, string[]) local = (ReadLastLoggedServiceArguments(), viewModel.BuildServiceArguments());
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = "https://localhost/";
+            viewModel.CustomUserPortalAddress = "https://portal.example.com/";
+            viewModel.LogCustomMasterServerAddressCommand.Execute(null);
+
+            (string, string[]) custom = (ReadLastLoggedServiceArguments(), viewModel.BuildServiceArguments());
+
+            return new [] { official, local, custom };
+        });
+
+        using (Assert.Multiple())
+        {
+            foreach ((string logged, string[] arguments) in launches)
+                await Assert.That(logged).IsEqualTo(string.Join(' ', arguments));
+        }
+    }
+
+    [Test]
+    public async Task The_Launch_Log_Shows_No_Service_Arguments_For_An_Address_Which_Is_Refused()
+    {
+        (string loggedBefore, string loggedAfter) = await HeadlessSession.Dispatch(() =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            string loggedBefore = ReadLastLoggedServiceArguments();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = "https://master.example.com/path";
+            viewModel.LogCustomMasterServerAddressCommand.Execute(null);
+
+            return (loggedBefore, ReadLastLoggedServiceArguments());
+        });
+
+        await Assert.That(loggedAfter).IsEqualTo(loggedBefore);
+    }
+
+    [Test]
+    public async Task The_Master_Server_Is_Probed_Over_HTTPS_Only_When_The_Game_Client_Reaches_It_Over_HTTPS()
+    {
+        Dictionary<string, string?> targetURLs = await HeadlessSession.Dispatch(() => CreateIdleViewModel().AvailableMasterServerOptions.ToDictionary(option => option.DisplayText, option => option.TargetURL));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(MainViewModel.BuildMasterServerProbeURL(targetURLs["api.kongor.net"] ?? string.Empty)).IsEqualTo("https://api.kongor.net/health");
+            await Assert.That(MainViewModel.BuildMasterServerProbeURL(targetURLs["localhost:5555"] ?? string.Empty)).IsEqualTo("http://localhost:5555/health");
+            await Assert.That(MainViewModel.BuildMasterServerProbeURL("master.example.com")).IsEqualTo("http://master.example.com/health");
+            await Assert.That(MainViewModel.BuildMasterServerProbeURL("HTTPS://master.example.com:5558/")).IsEqualTo("https://master.example.com:5558/health");
+        }
+    }
+
+    [Test]
     public async Task Probing_A_Reachable_Master_Server_Reports_It_As_Online()
     {
         await using TestHTTPServer server = new (HttpStatusCode.OK);
@@ -288,6 +443,114 @@ public sealed class MainViewModelAddressSelectionTests
             await Assert.That(probeSucceeded).IsFalse();
             await Assert.That(probeFailed).IsTrue();
             await Assert.That(statusMessage).IsEqualTo("Master Server Is Unreachable: HTTP 503 (ServiceUnavailable)");
+        }
+    }
+
+    [Test]
+    public async Task Probing_A_Master_Server_Which_Redirects_To_HTTPS_Tells_The_Player_To_Ask_For_HTTPS_Without_Following_The_Redirect_Or_Changing_The_Address()
+    {
+        await using TestHTTPServer server = new (HttpStatusCode.PermanentRedirect);
+
+        server.RedirectTarget = $"{server.BaseURL.Replace("http://", "https://")}health";
+
+        (bool probeSucceeded, bool probeFailed, string statusMessage, string? customMasterServerAddress, string[] arguments) = await HeadlessSession.Dispatch(async () =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = server.BaseURL;
+
+            await WaitForProbeResult(viewModel.MasterServerProbe);
+
+            return (viewModel.MasterServerProbe.Succeeded, viewModel.MasterServerProbe.Failed, viewModel.MasterServerProbe.StatusMessage, viewModel.CustomMasterServerAddress, viewModel.BuildServiceArguments());
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(probeSucceeded).IsFalse();
+            await Assert.That(probeFailed).IsTrue();
+            await Assert.That(statusMessage).IsEqualTo(@"Master Server Asks For HTTPS: Put ""https://"" In Front Of The Address");
+            await Assert.That(customMasterServerAddress).IsEqualTo(server.BaseURL);
+            await Assert.That(arguments.Contains("-https")).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task Probing_A_Master_Server_Which_Redirects_To_HTTPS_Elsewhere_Shows_Where_It_Leads_Without_The_Advice_Or_Following_The_Redirect()
+    {
+        using TcpListener redirectTarget = new (IPAddress.Loopback, 0);
+
+        redirectTarget.Start();
+
+        await using TestHTTPServer server = new (HttpStatusCode.Found) { RedirectTarget = $"https://{redirectTarget.LocalEndpoint}/login?token=secret" };
+
+        string statusMessage = await HeadlessSession.Dispatch(async () =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = server.BaseURL;
+
+            await WaitForProbeResult(viewModel.MasterServerProbe);
+
+            return viewModel.MasterServerProbe.StatusMessage;
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(statusMessage).IsEqualTo($"Master Server Is Unreachable: HTTP 302 (Found), Which Leads To https://{redirectTarget.LocalEndpoint}");
+            await Assert.That(redirectTarget.Pending()).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task Probing_A_Master_Server_Which_Redirects_Over_Plain_HTTP_Shows_Where_It_Leads_Without_Following_The_Redirect()
+    {
+        await using TestHTTPServer redirectTarget = new (HttpStatusCode.OK);
+        await using TestHTTPServer server = new (HttpStatusCode.Found) { RedirectTarget = redirectTarget.BaseURL };
+
+        (bool probeSucceeded, string statusMessage) = await HeadlessSession.Dispatch(async () =>
+        {
+            MainViewModel viewModel = CreateIdleViewModel();
+
+            SelectCustomMasterServer(viewModel);
+
+            viewModel.CustomMasterServerAddress = server.BaseURL;
+
+            await WaitForProbeResult(viewModel.MasterServerProbe);
+
+            return (viewModel.MasterServerProbe.Succeeded, viewModel.MasterServerProbe.StatusMessage);
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(probeSucceeded).IsFalse();
+            await Assert.That(statusMessage).IsEqualTo($"Master Server Is Unreachable: HTTP 302 (Found), Which Leads To {redirectTarget.BaseURL.TrimEnd('/')}");
+            await Assert.That(redirectTarget.LastRequestMethod).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task Probing_A_CDN_Which_Redirects_Follows_The_Redirect_As_The_Downloads_Do()
+    {
+        await using TestHTTPServer redirectTarget = new (HttpStatusCode.OK);
+        await using TestHTTPServer server = new (HttpStatusCode.Found) { RedirectTarget = redirectTarget.BaseURL };
+
+        bool probeSucceeded = await HeadlessSession.Dispatch(async () =>
+        {
+            MainViewModel viewModel = CreateViewModelWithCustomCDN(server.BaseURL);
+
+            await WaitForProbeResult(viewModel.CDNProbe);
+
+            return viewModel.CDNProbe.Succeeded;
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(probeSucceeded).IsTrue();
+            await Assert.That(redirectTarget.LastRequestMethod).IsEqualTo("HEAD");
         }
     }
 
@@ -648,11 +911,23 @@ public sealed class MainViewModelAddressSelectionTests
         return viewModel;
     }
 
-    private static void SelectMasterServer(MainViewModel viewModel, string targetURL)
-        => viewModel.SelectedMasterServerAddressItem = viewModel.AvailableMasterServerOptions.Single(option => option.TargetURL == targetURL);
+    private static void SelectMasterServer(MainViewModel viewModel, string displayText)
+        => viewModel.SelectedMasterServerAddressItem = viewModel.AvailableMasterServerOptions.Single(option => option.DisplayText == displayText);
 
     private static void SelectCustomMasterServer(MainViewModel viewModel)
         => viewModel.SelectedMasterServerAddressItem = viewModel.AvailableMasterServerOptions.Single(option => option.IsCustom);
+
+    // The Probes Of Other View Models May Still Be Writing To The Log File, So It Is Opened Without Locking Them Out
+    private static string ReadLastLoggedServiceArguments()
+    {
+        using FileStream logFile = new (Path.Combine(Environment.CurrentDirectory, DeploymentManifest.LogFileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using StreamReader reader = new (logFile);
+
+        string category = $"[{LogCategory.Parameters}] ";
+        string line = reader.ReadToEnd().Split(Environment.NewLine).Last(entry => entry.Contains($"{category}-masterserver"));
+
+        return line[(line.IndexOf(category, StringComparison.Ordinal) + category.Length)..];
+    }
 
     private static Task WaitForProbeResult(ConnectivityProbe probe)
         => WaitUntil(() => probe.InProgress is false && string.IsNullOrEmpty(probe.StatusMessage) is false);

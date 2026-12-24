@@ -164,6 +164,75 @@ public sealed class AddressValidationTests
     }
 
     [Test]
+    public async Task Read_Master_Server_Address_Reads_An_Address_Without_The_HTTPS_Scheme_As_Plain_HTTP()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(AddressValidation.ReadMasterServerAddress("api.kongor.net")).IsEqualTo(("api.kongor.net", false));
+            await Assert.That(AddressValidation.ReadMasterServerAddress("127.0.0.1:5555")).IsEqualTo(("127.0.0.1:5555", false));
+            await Assert.That(AddressValidation.ReadMasterServerAddress("http://host:5555")).IsEqualTo(("host:5555", false));
+            await Assert.That(AddressValidation.ReadMasterServerAddress("HTTP://host:5555/")).IsEqualTo(("host:5555", false));
+            await Assert.That(AddressValidation.ReadMasterServerAddress("host:5555//")).IsEqualTo(("host:5555", false));
+        }
+    }
+
+    [Test]
+    public async Task Read_Master_Server_Address_Reads_An_Address_With_The_HTTPS_Scheme_As_HTTPS()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(AddressValidation.ReadMasterServerAddress("https://api.kongor.net")).IsEqualTo(("api.kongor.net", true));
+            await Assert.That(AddressValidation.ReadMasterServerAddress("HTTPS://host:5558")).IsEqualTo(("host:5558", true));
+            await Assert.That(AddressValidation.ReadMasterServerAddress("https://host/")).IsEqualTo(("host", true));
+            await Assert.That(AddressValidation.ReadMasterServerAddress("https://host//")).IsEqualTo(("host", true));
+        }
+    }
+
+    [Test]
+    public async Task Is_Valid_Master_Server_Address_Accepts_One_Scheme_Or_None_And_Refuses_A_Second_One()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("host:5555")).IsTrue();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("http://host:5555")).IsTrue();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("HTTPS://host:5558/")).IsTrue();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https://https://host")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("http://https://host")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("ftp://host")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https://")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress(string.Empty)).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress(null)).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task Is_Valid_Master_Server_Address_Refuses_A_Path_And_Accepts_A_Trailing_Slash()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https://host/path")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("host/path")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https:/host")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https://host/")).IsTrue();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("http://host:5555/")).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task Is_Valid_Master_Server_Address_Refuses_A_Colon_Without_A_Port_And_Accepts_The_Colons_Of_An_IPv6_Address()
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https://host:")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("host:/")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https:")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("https:/")).IsFalse();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("[::1]")).IsTrue();
+            await Assert.That(AddressValidation.IsValidMasterServerAddress("[::1]:5555")).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task Normalise_User_Portal_Address_Drops_The_HTTPS_Scheme_And_Trailing_Slashes()
     {
         using (Assert.Multiple())

@@ -1,7 +1,7 @@
 namespace WILLOWMAKER.Tests.Infrastructure;
 
 /// <summary>
-///     A minimal loopback HTTP server which answers every request with a fixed status code after an optional delay, and records the most recent request.
+///     A minimal loopback HTTP server which answers every request with a fixed status code, and with a redirect's target when there is one, after an optional delay, and records the most recent request.
 /// </summary>
 public sealed class TestHTTPServer : IAsyncDisposable
 {
@@ -14,6 +14,11 @@ public sealed class TestHTTPServer : IAsyncDisposable
     public string? LastRequestMethod { get; private set; }
 
     public string? LastRequestPath { get; private set; }
+
+    /// <summary>
+    ///     The target which the answers redirect to, or <see langword="null"/> for answers which name none.
+    /// </summary>
+    public string? RedirectTarget { get; set; }
 
     public TestHTTPServer(HttpStatusCode statusCode, TimeSpan responseDelay = default)
     {
@@ -50,13 +55,17 @@ public sealed class TestHTTPServer : IAsyncDisposable
         }
     }
 
-    private static async Task Respond(HttpListenerContext context, HttpStatusCode statusCode, TimeSpan responseDelay)
+    private async Task Respond(HttpListenerContext context, HttpStatusCode statusCode, TimeSpan responseDelay)
     {
         try
         {
             await Task.Delay(responseDelay);
 
             context.Response.StatusCode = (int) statusCode;
+
+            if (RedirectTarget is not null)
+                context.Response.RedirectLocation = RedirectTarget;
+
             context.Response.Close();
         }
 

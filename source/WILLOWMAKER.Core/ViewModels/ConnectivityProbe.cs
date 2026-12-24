@@ -6,7 +6,8 @@ namespace WILLOWMAKER.Core.ViewModels;
 /// </summary>
 /// <param name="subject">The name of what is being probed, as shown in the status messages (e.g. "CDN").</param>
 /// <param name="log">Writes a line to the application log.</param>
-public sealed partial class ConnectivityProbe(string subject, Action<string> log) : ObservableObject
+/// <param name="followsRedirects">Whether a redirect is followed, or is an answer like any other which is not a success.</param>
+public sealed partial class ConnectivityProbe(string subject, Action<string> log, bool followsRedirects) : ObservableObject
 {
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Failed))]
@@ -89,10 +90,11 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
         bool succeeded = false;
         string result;
         string? failureDetail = null;
+        string? advice = null;
 
         try
         {
-            using HttpClient client = new ();
+            using HttpClient client = new (new HttpClientHandler { AllowAutoRedirect = followsRedirects });
             client.DefaultRequestHeaders.UserAgent.ParseAdd($"WILLOWMAKER/{VersionChecker.CurrentVersionDisplay}");
             client.Timeout = TimeSpan.FromSeconds(5);
 
@@ -101,6 +103,16 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
 
             succeeded = response.IsSuccessStatusCode;
             result    = $"HTTP {(int) response.StatusCode} ({response.StatusCode})";
+
+            // The Rest Of A Redirect's Target Can Hold A Token, So Only Its Scheme, Its Host, And Its Port Are Shown And Logged
+            if (request.RequestUri is Uri requestURL && ReadRedirectTarget(requestURL, response) is Uri targetURL)
+            {
+                if (RedirectAsksForHTTPS(requestURL, targetURL))
+                    advice = failureDetail = $@"{subject} Asks For HTTPS: Put ""https://"" In Front Of The Address";
+
+                else
+                    result += $", Which Leads To {targetURL.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)}";
+            }
         }
 
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -110,15 +122,48 @@ public sealed partial class ConnectivityProbe(string subject, Action<string> log
 
         catch (Exception exception)
         {
-            result        = DescribeFailure(exception);
-            failureDetail = exception.Message;
+            result = DescribeFailure(exception);
+
+            // The Outer Message Of A Refused Secure Connection Only Points At The Innermost One, Which Gives The Reason
+            failureDetail = exception is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } ? exception.GetBaseException().Message : exception.Message;
         }
 
         // The Final State Is Applied Before Anything Is Logged, So That A Failure To Write To The Log Can Neither Leave The Probe In Progress Nor Change Its Result
-        SetState(inProgress: false, succeeded: succeeded, statusMessage: succeeded ? $"{subject} Is Online: {result}" : $"{subject} Is Unreachable: {result}", cancellationToken);
+        SetState(inProgress: false, succeeded: succeeded, statusMessage: succeeded ? $"{subject} Is Online: {result}" : advice ?? $"{subject} Is Unreachable: {result}", cancellationToken);
 
         log($@"INIT: Probing {subject} At ""{probeURL}""");
         log(succeeded ? $"INIT: {subject} Probe Succeeded: {result}" : $"WARN: {subject} Probe Failed: {result}" + (failureDetail is null ? string.Empty : $" :: {failureDetail}"));
+    }
+
+    private static Uri? ReadRedirectTarget(Uri requestURL, HttpResponseMessage response)
+    {
+        if ((int) response.StatusCode is < 300 or >= 400 || response.Headers.Location is not Uri location)
+            return null;
+
+        return Uri.TryCreate(requestURL, location, out Uri? targetURL) ? targetURL : null;
+    }
+
+    /// <summary>
+    ///     Determines whether a redirect leads from plain HTTP to HTTPS at the same host and port, so that asking for HTTPS is all that is missing.
+    ///     The default port of plain HTTP and the default port of HTTPS count as the same port, since an address without a port means either.
+    /// </summary>
+    internal static bool RedirectAsksForHTTPS(Uri requestURL, Uri targetURL)
+        => requestURL.Scheme == Uri.UriSchemeHttp && targetURL.Scheme == Uri.UriSchemeHttps
+            && HasSameHost(requestURL, targetURL)
+            && (requestURL.IsDefaultPort ? targetURL.IsDefaultPort : requestURL.Port == targetURL.Port);
+
+    private static bool HasSameHost(Uri requestURL, Uri targetURL)
+    {
+        try
+        {
+            return requestURL.IdnHost.Equals(targetURL.IdnHost, StringComparison.OrdinalIgnoreCase);
+        }
+
+        catch (UriFormatException)
+        {
+            // An International Name Which Cannot Be Converted Into The Form Which DNS Uses Is Not The Host Which Has Just Answered
+            return false;
+        }
     }
 
     // The Status Message Has Room For A Short Reason Only, So The Common Network Failures Are Described Briefly; The Full Exception Message Is Written To The Log Instead

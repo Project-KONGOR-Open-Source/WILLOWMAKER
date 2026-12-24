@@ -6,12 +6,12 @@ namespace WILLOWMAKER.Core.Services;
 public static class LaunchArguments
 {
     /// <summary>
-    ///     The arguments for the game client: the service addresses, followed by the resources.
+    ///     The arguments for the game client: the services, followed by the resources.
     /// </summary>
-    public static string[] ForGameClient(string address, string? userPortal, string[] resources) =>
+    public static string[] ForGameClient(string[] services, string[] resources) =>
     [
         // services
-        .. ServiceArguments.For(address, userPortal),
+        .. services,
 
         // resources
         $"-mod {string.Join(";", resources)}"

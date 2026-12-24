@@ -43,9 +43,37 @@ public static class AddressValidation
     }
 
     /// <summary>
+    ///     Reads a master server address into the form the game client is started with, without a scheme and without trailing slashes, and whether the game client reaches the master server over HTTPS, which it does only when the address has the HTTPS scheme.
+    /// </summary>
+    public static (string HostAndPort, bool UsesHTTPS) ReadMasterServerAddress(string address)
+    {
+        bool usesHTTPS = address.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
+        string hostAndPort = usesHTTPS ? address["https://".Length..]
+            : address.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? address["http://".Length..]
+            : address;
+
+        return (hostAndPort.TrimEnd('/'), usesHTTPS);
+    }
+
+    /// <summary>
+    ///     Determines whether the specified raw address is valid for a master server, which is the case for a valid address with no more than one scheme, without a path, and with a port after its colon.
+    /// </summary>
+    public static bool IsValidMasterServerAddress(string? rawAddress)
+    {
+        if (IsValidAddress(rawAddress) is false)
+            return false;
+
+        string hostAndPort = ReadMasterServerAddress(rawAddress).HostAndPort;
+
+        // The Game Client Recognises Requests To The Master Server By Their Host And Port Alone, So An Address With A Path Would Let Some Of Them Go Over Plain HTTP Although HTTPS Was Asked For
+        return hostAndPort.Contains('/') is false && hostAndPort.EndsWith(':') is false;
+    }
+
+    /// <summary>
     ///     Determines whether the specified raw address or URL string is syntactically valid for network communication.
     /// </summary>
-    public static bool IsValidAddress(string? rawAddress)
+    public static bool IsValidAddress([NotNullWhen(true)] string? rawAddress)
     {
         if (string.IsNullOrWhiteSpace(rawAddress))
             return false;
