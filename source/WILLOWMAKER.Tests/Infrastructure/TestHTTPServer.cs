@@ -5,7 +5,7 @@ namespace WILLOWMAKER.Tests.Infrastructure;
 /// </summary>
 public sealed class TestHTTPServer : IAsyncDisposable
 {
-    private HttpListener Listener { get; } = new ();
+    private HttpListener Listener { get; }
 
     private Task ListenTask { get; }
 
@@ -22,10 +22,8 @@ public sealed class TestHTTPServer : IAsyncDisposable
 
     public TestHTTPServer(HttpStatusCode statusCode, TimeSpan responseDelay = default)
     {
-        BaseURL = $"http://127.0.0.1:{GetAvailablePort()}/";
-
-        Listener.Prefixes.Add(BaseURL);
-        Listener.Start();
+        Listener = StartListener(out string baseURL);
+        BaseURL  = baseURL;
 
         ListenTask = Task.Run(() => Listen(statusCode, responseDelay));
     }
@@ -72,6 +70,34 @@ public sealed class TestHTTPServer : IAsyncDisposable
         catch (Exception)
         {
             // The Client Abandoned The Request Before The Response Was Sent
+        }
+    }
+
+    /// <summary>
+    ///     Starts a listener on a loopback port which nothing else is listening on, and returns its address.
+    ///     Another test can take the port between the search and the start, so a start which fails is tried again on another port.
+    /// </summary>
+    public static HttpListener StartListener(out string baseURL)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            HttpListener listener = new ();
+
+            baseURL = $"http://127.0.0.1:{GetAvailablePort()}/";
+
+            listener.Prefixes.Add(baseURL);
+
+            try
+            {
+                listener.Start();
+
+                return listener;
+            }
+
+            catch (HttpListenerException) when (attempt < 10)
+            {
+                listener.Close();
+            }
         }
     }
 

@@ -5,7 +5,7 @@ namespace WILLOWMAKER.Tests.Infrastructure;
 /// </summary>
 public sealed class TestCDN : IAsyncDisposable
 {
-    private HttpListener Listener { get; } = new ();
+    private HttpListener Listener { get; }
 
     private Task ListenTask { get; }
 
@@ -20,11 +20,9 @@ public sealed class TestCDN : IAsyncDisposable
 
     public TestCDN(IReadOnlyDictionary<string, byte[]> files)
     {
-        Files   = files;
-        BaseURL = $"http://127.0.0.1:{TestHTTPServer.GetAvailablePort()}/";
-
-        Listener.Prefixes.Add(BaseURL);
-        Listener.Start();
+        Files    = files;
+        Listener = TestHTTPServer.StartListener(out string baseURL);
+        BaseURL  = baseURL;
 
         ListenTask = Task.Run(Listen);
     }
