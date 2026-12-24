@@ -38,7 +38,8 @@ public static class ContentBroker
     ///     The deletion pass asks the local-side question alone, against <see cref="Manifest.ExcludeFromTarget"/>.
     ///     A third pass gives every flagged program that neither question excludes the execute permission, and a program whose permission cannot be set counts as a failed file.
     ///     Leftover partial files from an interrupted run are removed up-front, before any downloads begin.
-    ///     Downloads run in parallel and are written atomically via a <c>.partial</c> temporary file that is renamed on success.
+    ///     The marker file at <see cref="DeploymentManifest.FallbackMarkerFilePath"/> is downloaded first and alone, and when that fails nothing else is downloaded or deleted.
+    ///     The other downloads run in parallel. Every download is written atomically via a <c>.partial</c> temporary file that is renamed on success.
     /// </summary>
     public static async Task<SynchronisationSummary> Synchronise
     (
@@ -198,7 +199,7 @@ public static class ContentBroker
             }
         };
 
-        IEnumerable<Task> downloadTasks = pendingDownloads.Select(async download =>
+        Func<PendingDownload, Task> transfer = async download =>
         {
             await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -231,9 +232,26 @@ public static class ContentBroker
             {
                 semaphore.Release();
             }
-        });
+        };
 
-        await Task.WhenAll(downloadTasks).ConfigureAwait(false);
+        // The Marker File Comes Before Any Other File, So That An Interrupted First Synchronisation Leaves A Directory Which The Location Guard Recognises
+        PendingDownload? markerFile = pendingDownloads.Find(download => PathComparer.Equals(download.RelativePath, DeploymentManifest.FallbackMarkerFilePath));
+
+        if (markerFile is not null)
+        {
+            await transfer(markerFile).ConfigureAwait(false);
+
+            pendingDownloads.Remove(markerFile);
+
+            // Without The Marker File Nothing Else Is Downloaded Or Deleted, And The Synchronisation Ends With That One Failure
+            if (filesDownloaded is 0)
+            {
+                pendingDownloads.Clear();
+                pendingDeletions.Clear();
+            }
+        }
+
+        await Task.WhenAll(pendingDownloads.Select(transfer)).ConfigureAwait(false);
 
         // Report The Final Absolute Total Downloaded Bytes
         progress?.Report(new SynchronisationEvent(SynchronisationEventKind.ProgressUpdated, string.Empty, bytesDownloaded));

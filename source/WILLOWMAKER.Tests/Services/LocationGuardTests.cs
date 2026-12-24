@@ -51,6 +51,32 @@ public sealed class LocationGuardTests
     }
 
     [Test]
+    public async Task An_Installation_Without_The_Executable_Is_Safe_By_The_Fallback_Marker_File()
+    {
+        string directory = CreateTemporaryDirectory();
+
+        try
+        {
+            WriteFile(directory, DeploymentManifest.FallbackMarkerFilePath);
+            WriteFile(directory, "game/resources0.s2z");
+
+            LocationGuard.Result result = LocationGuard.AssessDirectoryContents(directory);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(result.Verdict).IsEqualTo(LocationSafetyVerdict.Safe);
+                await Assert.That(result.Reason).Contains(DeploymentManifest.FallbackMarkerFilePath);
+                await Assert.That(result.ForeignEntries.Count).IsEqualTo(0);
+            }
+        }
+
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task A_Fresh_Deployment_Is_Safe_And_One_With_A_Foreign_File_Is_Unsafe()
     {
         string directory = CreateTemporaryDirectory();

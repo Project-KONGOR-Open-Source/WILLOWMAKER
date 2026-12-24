@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.Versioning;
 using System.Text.Json;
 
@@ -7,7 +8,7 @@ namespace WILLOWMAKER.Tests.Services.Synchronisation;
 
 /// <summary>
 ///     Verifies the synchronisation engine's local reconciliation behaviour: up-front partial cleanup, mirror deletion, target exclusions, up-to-date detection, the execute permission, and the manifest's shape.
-///     The scenarios are constructed so that no downloads succeed, which keeps the tests free of network access.
+///     The scenarios are constructed so that no downloads succeed, or that the files come from a CDN on this computer, which keeps the tests free of network access.
 /// </summary>
 public sealed class ContentBrokerTests
 {
@@ -35,6 +36,26 @@ public sealed class ContentBrokerTests
 
     private static ManifestEntry CreateEntry(byte[] content, bool executable = false)
         => new () { Size = content.Length, Hash = Convert.ToHexStringLower(SHA256.HashData(content)), Executable = executable };
+
+    private static Manifest CreateManifest(IReadOnlyDictionary<string, byte[]> files)
+        => CreateManifest(files.ToDictionary(file => file.Key, file => CreateEntry(file.Value)));
+
+    // The Marker File Is Listed Last, So That The Order Of The Manifest Does Not Bring It First
+    private static Dictionary<string, byte[]> CreateDistribution()
+    {
+        string[] paths = [ "change_log.txt", DeploymentManifest.HeroesOfNewerthExecutableFileName, "game/resources0.s2z", "game/resources1.s2z", "base/resources1.s2z", DeploymentManifest.FallbackMarkerFilePath ];
+
+        return paths.ToDictionary(path => path, path => Encoding.UTF8.GetBytes($"the distributed content of {path}"));
+    }
+
+    private static void WriteFile(string directory, string relativePath, string content)
+    {
+        FileInfo file = new (Path.Combine(directory, relativePath));
+
+        file.Directory?.Create();
+
+        File.WriteAllText(file.FullName, content);
+    }
 
     // "Progress<T>" Posts Its Callbacks Asynchronously, So Events Could Arrive After The Synchronisation Returns; Recording Synchronously Keeps The Order Deterministic
     private sealed class RecordingProgress : IProgress<SynchronisationEvent>
@@ -291,6 +312,129 @@ public sealed class ContentBrokerTests
             await ContentBroker.Synchronise(CreateManifest(files, excludeFromTarget: [ "COMPEL" ]), "was", directory);
 
             await Assert.That(File.GetUnixFileMode(localPath)).IsEqualTo(DownloadedMode);
+        }
+
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("the content of another version")]
+    public async Task The_Marker_File_Is_Complete_Before_Any_Other_File_Is_Requested(string? presentContent)
+    {
+        string directory = CreateTemporaryDirectory();
+
+        try
+        {
+            if (presentContent is not null)
+                WriteFile(directory, DeploymentManifest.FallbackMarkerFilePath, presentContent);
+
+            Dictionary<string, byte[]> files = CreateDistribution();
+
+            string markerFilePath = Path.Combine(directory, DeploymentManifest.FallbackMarkerFilePath);
+
+            ConcurrentQueue<(string Path, bool MarkerFileIsComplete)> requests = [];
+
+            await using TestCDN cdn = new (files)
+            {
+                RequestReceived = path => requests.Enqueue((path, File.Exists(markerFilePath) && File.ReadAllBytes(markerFilePath).SequenceEqual(files[DeploymentManifest.FallbackMarkerFilePath])))
+            };
+
+            SynchronisationSummary summary = await ContentBroker.Synchronise(CreateManifest(files), "was", directory, baseURL: cdn.BaseURL);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(requests.Count).IsEqualTo(files.Count);
+                await Assert.That(requests.First()).IsEqualTo((DeploymentManifest.FallbackMarkerFilePath, false));
+                await Assert.That(requests.Skip(1).All(request => request.MarkerFileIsComplete)).IsTrue();
+                await Assert.That(summary.FilesDownloaded).IsEqualTo(files.Count);
+                await Assert.That(summary.FilesFailed).IsEqualTo(0);
+            }
+        }
+
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_Failed_Marker_File_Starts_No_Other_Transfer_And_Deletes_Nothing()
+    {
+        string directory = CreateTemporaryDirectory();
+
+        try
+        {
+            WriteFile(directory, "no-longer-distributed.txt", "a file which is not in the manifest");
+
+            Dictionary<string, byte[]> files = CreateDistribution();
+
+            Manifest manifest = CreateManifest(files);
+
+            files.Remove(DeploymentManifest.FallbackMarkerFilePath);
+
+            ConcurrentQueue<string> requests = [];
+
+            await using TestCDN cdn = new (files) { RequestReceived = requests.Enqueue };
+
+            SynchronisationSummary summary = await ContentBroker.Synchronise(manifest, "was", directory, baseURL: cdn.BaseURL);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(string.Join(", ", requests)).IsEqualTo(DeploymentManifest.FallbackMarkerFilePath);
+                await Assert.That(summary.FilesDownloaded).IsEqualTo(0);
+                await Assert.That(summary.FilesDeleted).IsEqualTo(0);
+                await Assert.That(summary.FilesFailed).IsEqualTo(1);
+                await Assert.That(File.Exists(Path.Combine(directory, "no-longer-distributed.txt"))).IsTrue();
+            }
+        }
+
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task An_Interrupted_First_Synchronisation_Leaves_A_Safe_Directory_Which_The_Next_One_Completes()
+    {
+        string directory = CreateTemporaryDirectory();
+
+        try
+        {
+            Dictionary<string, byte[]> files = CreateDistribution();
+
+            Manifest manifest = CreateManifest(files);
+
+            using CancellationTokenSource interruption = new ();
+
+            // The Launcher Is Closed As Soon As The First File After The Marker File Is Requested
+            await using TestCDN cdn = new (files)
+            {
+                RequestReceived = path => { if (path != DeploymentManifest.FallbackMarkerFilePath) interruption.Cancel(); }
+            };
+
+            await Assert.That(async () => await ContentBroker.Synchronise(manifest, "was", directory, baseURL: cdn.BaseURL, parallelTransfers: 1, cancellationToken: interruption.Token)).Throws<OperationCanceledException>();
+
+            bool executableIsPresent = File.Exists(Path.Combine(directory, DeploymentManifest.HeroesOfNewerthExecutableFileName));
+
+            LocationSafetyVerdict verdict = LocationGuard.AssessDirectoryContents(directory).Verdict;
+
+            await using TestCDN nextCDN = new (files);
+
+            SynchronisationSummary summary = await ContentBroker.Synchronise(manifest, "was", directory, baseURL: nextCDN.BaseURL);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(executableIsPresent).IsFalse();
+                await Assert.That(verdict).IsEqualTo(LocationSafetyVerdict.Safe);
+                await Assert.That(summary.FilesDownloaded).IsEqualTo(files.Count - 1);
+                await Assert.That(summary.FilesFailed).IsEqualTo(0);
+                await Assert.That(Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).Count()).IsEqualTo(files.Count);
+            }
         }
 
         finally
