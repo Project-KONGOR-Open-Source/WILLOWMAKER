@@ -44,13 +44,13 @@ public static class DeploymentManifest
 
     /// <summary>
     ///     The file by which the location guard recognises an existing installation.
+    ///     The content broker downloads it after every other file, because it is a program which could otherwise be started while the rest of the distribution is still missing.
     /// </summary>
     public static string MarkerFile => HeroesOfNewerthExecutableFileName;
 
     /// <summary>
     ///     The file by which the location guard recognises an existing installation when <see cref="MarkerFile"/> is missing.
     ///     The content broker downloads it before any other file, so that an interrupted first synchronisation leaves a directory which the location guard recognises.
-    ///     <see cref="MarkerFile"/> is not downloaded first, because it is a program which could then be started while the rest of the distribution is still missing.
     /// </summary>
     public const string MarkerFileFallback = "base/resources0.s2z";
 

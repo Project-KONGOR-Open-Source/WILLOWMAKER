@@ -39,6 +39,7 @@ public static class ContentBroker
     ///     A third pass gives every flagged program that neither question excludes the execute permission, and a program whose permission cannot be set counts as a failed file.
     ///     Leftover partial files from an interrupted run are removed up-front, before any downloads begin.
     ///     <see cref="DeploymentManifest.MarkerFileFallback"/> is downloaded first and alone, and when that fails nothing else is downloaded or deleted.
+    ///     <see cref="DeploymentManifest.MarkerFile"/> is downloaded last and alone, and only when no other file failed.
     ///     The other downloads run in parallel. Every download is written atomically via a <c>.partial</c> temporary file that is renamed on success.
     /// </summary>
     public static async Task<SynchronisationSummary> Synchronise
@@ -251,7 +252,16 @@ public static class ContentBroker
             }
         }
 
+        // The Marker File Comes After Every Other File, And Only When None Of Them Failed, So That A New Installation Which Can Be Started Is Complete
+        PendingDownload? markerFile = pendingDownloads.Find(download => PathComparer.Equals(download.RelativePath, DeploymentManifest.MarkerFile));
+
+        if (markerFile is not null)
+            pendingDownloads.Remove(markerFile);
+
         await Task.WhenAll(pendingDownloads.Select(transfer)).ConfigureAwait(false);
+
+        if (markerFile is not null && filesFailed is 0)
+            await transfer(markerFile).ConfigureAwait(false);
 
         // Report The Final Absolute Total Downloaded Bytes
         progress?.Report(new SynchronisationEvent(SynchronisationEventKind.ProgressUpdated, string.Empty, bytesDownloaded));
