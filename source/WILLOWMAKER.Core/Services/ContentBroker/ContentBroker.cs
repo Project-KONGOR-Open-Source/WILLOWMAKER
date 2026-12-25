@@ -36,8 +36,11 @@ public static class ContentBroker
     ///     Mirrors the manifest's file list into <paramref name="targetDirectory"/>: downloads missing or mismatched files, and removes local files that are not in the manifest.
     ///     For each manifest entry the download pass asks two questions in order: first, may the file be fetched from the bucket (a remote-side check against <see cref="Manifest.ExcludeFromSource"/>); second, would writing it change a local path that must not be changed (a local-side check against <see cref="Manifest.ExcludeFromTarget"/>).
     ///     The deletion pass asks the local-side question alone, against <see cref="Manifest.ExcludeFromTarget"/>.
+    ///     A third pass gives every flagged program that neither question excludes the execute permission, and a program whose permission cannot be set counts as a failed file.
     ///     Leftover partial files from an interrupted run are removed up-front, before any downloads begin.
-    ///     Downloads run in parallel and are written atomically via a <c>.partial</c> temporary file that is renamed on success.
+    ///     <see cref="DeploymentManifest.MarkerFileFallback"/> is downloaded first and alone, and when that fails nothing else is downloaded or deleted.
+    ///     <see cref="DeploymentManifest.MarkerFile"/> is downloaded last and alone, and only when no other file failed.
+    ///     The other downloads run in parallel. Every download is written atomically via a <c>.partial</c> temporary file that is renamed on success.
     /// </summary>
     public static async Task<SynchronisationSummary> Synchronise
     (
@@ -197,7 +200,7 @@ public static class ContentBroker
             }
         };
 
-        IEnumerable<Task> downloadTasks = pendingDownloads.Select(async download =>
+        Func<PendingDownload, Task> transfer = async download =>
         {
             await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -230,9 +233,35 @@ public static class ContentBroker
             {
                 semaphore.Release();
             }
-        });
+        };
 
-        await Task.WhenAll(downloadTasks).ConfigureAwait(false);
+        // The Fallback Of The Marker File Comes Before Any Other File, So That An Interrupted First Synchronisation Leaves A Directory Which The Location Guard Recognises
+        PendingDownload? markerFileFallback = pendingDownloads.Find(download => PathComparer.Equals(download.RelativePath, DeploymentManifest.MarkerFileFallback));
+
+        if (markerFileFallback is not null)
+        {
+            await transfer(markerFileFallback).ConfigureAwait(false);
+
+            pendingDownloads.Remove(markerFileFallback);
+
+            // Without It Nothing Else Is Downloaded Or Deleted, And The Synchronisation Ends With That One Failure
+            if (filesDownloaded is 0)
+            {
+                pendingDownloads.Clear();
+                pendingDeletions.Clear();
+            }
+        }
+
+        // The Marker File Comes After Every Other File, And Only When None Of Them Failed, So That A New Installation Which Can Be Started Is Complete
+        PendingDownload? markerFile = pendingDownloads.Find(download => PathComparer.Equals(download.RelativePath, DeploymentManifest.MarkerFile));
+
+        if (markerFile is not null)
+            pendingDownloads.Remove(markerFile);
+
+        await Task.WhenAll(pendingDownloads.Select(transfer)).ConfigureAwait(false);
+
+        if (markerFile is not null && filesFailed is 0)
+            await transfer(markerFile).ConfigureAwait(false);
 
         // Report The Final Absolute Total Downloaded Bytes
         progress?.Report(new SynchronisationEvent(SynchronisationEventKind.ProgressUpdated, string.Empty, bytesDownloaded));
@@ -257,6 +286,41 @@ public static class ContentBroker
                 failures.Add(new SynchronisationFailure(fullPath, exception.Message));
 
                 progress?.Report(new SynchronisationEvent(SynchronisationEventKind.DeletionFailed, $@"{fullPath}: {exception.Message}", 0));
+            }
+        }
+
+        // Third Pass: Give Every Flagged Program The Execute Permission, Including Programs That Were Already Up To Date, Because A Matching Hash Says Nothing About A File's Mode
+
+        foreach ((string rawRelativePath, ManifestEntry entry) in manifest.Files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (entry.Executable is false)
+                continue;
+
+            string relativePath = NormaliseRelativePath(rawRelativePath);
+
+            if (MatchesAny(relativePath, sourceExclusions) || MatchesAny(relativePath, targetExclusions))
+                continue;
+
+            string localPath = Path.Combine(targetDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
+
+            // A Program That Is Not There, Such As One Whose Download Failed, Has Nothing To Grant And Is Already Counted
+            if (File.Exists(localPath) is false)
+                continue;
+
+            try
+            {
+                ExecutePermission.Grant(localPath);
+            }
+
+            catch (Exception exception)
+            {
+                filesFailed++;
+
+                failures.Add(new SynchronisationFailure(relativePath, exception.Message));
+
+                progress?.Report(new SynchronisationEvent(SynchronisationEventKind.PermissionFailed, $@"{relativePath}: {exception.Message}", 0));
             }
         }
 
@@ -412,7 +476,6 @@ public static class ContentBroker
     // The Deletion Pass Must Mirror The Filesystem's Own Case Sensitivity: A Fixed Case-Insensitive Comparer Would Wrongly Keep A Stale File That Differs From A Manifest Entry Only In Case On A Case-Sensitive Filesystem
     private static StringComparer PathComparer =>
           OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase
-        : OperatingSystem.IsMacOS()   ? StringComparer.OrdinalIgnoreCase
         : OperatingSystem.IsLinux()   ? StringComparer.Ordinal
         : throw new PlatformNotSupportedException($@"Unsupported Operating System: {Environment.OSVersion.Platform}");
 

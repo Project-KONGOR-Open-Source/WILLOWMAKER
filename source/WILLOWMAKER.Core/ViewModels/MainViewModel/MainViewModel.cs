@@ -19,10 +19,12 @@ public partial class MainViewModel : ObservableObject
 
     public MainViewModel()
     {
-        MasterServerProbe = new ConnectivityProbe("Master Server", message => Log(LogCategory.Parameters, message));
-        CDNProbe          = new ConnectivityProbe("CDN", message => Log(LogCategory.Synchronise, message));
+        // The Game Client's Requests To The Master Server Do Not Follow Redirects, While The CDN's Downloads And The Browser Which Shows The User Portal Do
+        MasterServerProbe = new ConnectivityProbe("Master Server", message => Log(LogCategory.Parameters, message), followsRedirects: false);
+        CDNProbe          = new ConnectivityProbe("CDN", message => Log(LogCategory.Synchronise, message), followsRedirects: true);
+        UserPortalProbe   = new ConnectivityProbe("User Portal", message => Log(LogCategory.Parameters, message), followsRedirects: true);
 
-        // Selecting The Default Master Server Also Probes It, Logs Its Launch Parameters, And Populates The CDN Options Offered For It
+        // Selecting The Default Master Server Also Probes It, Logs Its Launch Parameters, And Populates The CDN And User Portal Options Offered For It
         SelectedMasterServerAddressItem = AvailableMasterServerOptions[0];
     }
 

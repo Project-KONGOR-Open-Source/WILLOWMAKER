@@ -7,7 +7,7 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void LogCustomMasterServerAddress()
     {
-        if (string.IsNullOrWhiteSpace(CustomMasterServerAddress) is false)
+        if (AddressValidation.IsValidMasterServerAddress(CustomMasterServerAddress))
             LogLaunchParameters();
     }
 

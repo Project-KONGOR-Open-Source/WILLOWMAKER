@@ -16,7 +16,6 @@ public static class DeploymentManifest
     public static string ApplicationExecutableFileName =>
           OperatingSystem.IsWindows() ? $"{ApplicationName}.exe"
         : OperatingSystem.IsLinux()   ? ApplicationName
-        : OperatingSystem.IsMacOS()   ? ApplicationName
         : throw new PlatformNotSupportedException($@"Unsupported Operating System: {Environment.OSVersion.Platform}");
 
     /// <summary>
@@ -27,7 +26,6 @@ public static class DeploymentManifest
     public static string[] NativeLibrariesFileNames =>
           OperatingSystem.IsWindows() ? [ "av_libglesv2.dll", "libHarfBuzzSharp.dll", "libSkiaSharp.dll" ]
         : OperatingSystem.IsLinux()   ? [ "libHarfBuzzSharp.so", "libSkiaSharp.so" ]
-        : OperatingSystem.IsMacOS()   ? [ "libAvaloniaNative.dylib", "libHarfBuzzSharp.dylib", "libSkiaSharp.dylib" ]
         : throw new PlatformNotSupportedException($@"Unsupported Operating System: {Environment.OSVersion.Platform}");
 
     /// <summary>
@@ -40,10 +38,21 @@ public static class DeploymentManifest
     ///     The Heroes Of Newerth game client executable name on the current platform.
     /// </summary>
     public static string HeroesOfNewerthExecutableFileName =>
-          OperatingSystem.IsWindows() ? "hon_x64.exe"
-        : OperatingSystem.IsLinux()   ? "hon-x86_64"
-        : OperatingSystem.IsMacOS()   ? "HoN64"
+          OperatingSystem.IsWindows() ? "hon.exe"
+        : OperatingSystem.IsLinux()   ? "hon"
         : throw new PlatformNotSupportedException($@"Unsupported Operating System: {Environment.OSVersion.Platform}");
+
+    /// <summary>
+    ///     The file by which the location guard recognises an existing installation.
+    ///     The content broker downloads it after every other file, because it is a program which could otherwise be started while the rest of the distribution is still missing.
+    /// </summary>
+    public static string MarkerFile => HeroesOfNewerthExecutableFileName;
+
+    /// <summary>
+    ///     The file by which the location guard recognises an existing installation when <see cref="MarkerFile"/> is missing.
+    ///     The content broker downloads it before any other file, so that an interrupted first synchronisation leaves a directory which the location guard recognises.
+    /// </summary>
+    public const string MarkerFileFallback = "base/resources0.s2z";
 
     /// <summary>
     ///     Indicates whether the current build is a development build (any configuration other than Release) rather than a release build (the Release configuration, which is how releases are published).

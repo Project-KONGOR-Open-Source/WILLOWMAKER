@@ -4,7 +4,7 @@ public partial class MainViewModel : ObservableObject
 {
     public IReadOnlyList<AddressSelectItem> AvailableMasterServerOptions { get; } =
     [
-        new () { DisplayText = "api.kongor.net", TargetURL = "api.kongor.net" },
+        new () { DisplayText = "api.kongor.net", TargetURL = "https://api.kongor.net" },
         new () { DisplayText = "localhost:5555", TargetURL = "localhost:5555" },
         new () { DisplayText = "Custom Address ...", TargetURL = null }
     ];
@@ -41,16 +41,36 @@ public partial class MainViewModel : ObservableObject
 
     public ConnectivityProbe CDNProbe { get; }
 
+    public ObservableCollection<AddressSelectItem> AvailableUserPortalOptions { get; } = [];
+
+    [ObservableProperty]
+    public partial AddressSelectItem? SelectedUserPortalAddressItem { get; set; }
+
+    [ObservableProperty]
+    public partial string? CustomUserPortalAddress { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanShowCustomUserPortalAddressField { get; set; } = false;
+
+    // The User Portal Never Holds A Launch Back: Without A Valid One, The Game Starts Without "-userportal", And Its Login Screen Says The Portal Is Not Set
+    [ObservableProperty]
+    public partial bool UserPortalAddressIsValid { get; set; } = true;
+
+    public ConnectivityProbe UserPortalProbe { get; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanLaunchMapEditor))]
     [NotifyPropertyChangedFor(nameof(CanLaunchGameClient))]
     [NotifyPropertyChangedFor(nameof(MasterServerInputIsEnabled))]
     [NotifyPropertyChangedFor(nameof(CDNInputIsEnabled))]
+    [NotifyPropertyChangedFor(nameof(UserPortalInputIsEnabled))]
     public partial bool LaunchIsInProgress { get; set; } = false;
 
     public bool MasterServerInputIsEnabled => UpdateCheckIsIdle && UpdateIsInstalling is false && SynchronisationIsIdle && LaunchIsInProgress is false;
 
     public bool CDNInputIsEnabled => MasterServerInputIsEnabled;
+
+    public bool UserPortalInputIsEnabled => MasterServerInputIsEnabled;
 
     public bool CanLaunchMapEditor => UpdateCheckIsIdle && UpdateIsInstalling is false && SynchronisationIsIdle && LaunchIsInProgress is false;
 
@@ -72,6 +92,7 @@ public partial class MainViewModel : ObservableObject
             CanShowCustomMasterServerAddressField = true;
             CustomMasterServerAddress = string.Empty;
             CustomCDNAddress = string.Empty;
+            CustomUserPortalAddress = string.Empty;
 
             ValidateAndProbeCustomMasterServerAddress();
         }
@@ -83,11 +104,14 @@ public partial class MainViewModel : ObservableObject
             MasterServerAddressIsValid = true;
 
             ScheduleMasterServerProbe(newValue.TargetURL, ProbeDebounceDelay);
-
-            LogLaunchParameters();
         }
 
         PopulateCDNOptions(newValue);
+        PopulateUserPortalOptions(newValue);
+
+        // The Launch Parameters Include The User Portal, Which Is Only Known Once The Options For The Selected Master Server Are Populated
+        if (newValue.IsCustom is false)
+            LogLaunchParameters();
     }
 
     partial void OnCustomMasterServerAddressChanged(string? oldValue, string? newValue)
@@ -100,7 +124,7 @@ public partial class MainViewModel : ObservableObject
 
     private void ValidateAndProbeCustomMasterServerAddress()
     {
-        MasterServerAddressIsValid = AddressValidation.IsValidAddress(CustomMasterServerAddress);
+        MasterServerAddressIsValid = AddressValidation.IsValidMasterServerAddress(CustomMasterServerAddress);
 
         if (MasterServerAddressIsValid)
             ScheduleMasterServerProbe(CustomMasterServerAddress, ProbeDebounceDelay);
@@ -148,6 +172,82 @@ public partial class MainViewModel : ObservableObject
 
         else
             CDNProbe.ReportInvalidAddress(CustomCDNAddress);
+    }
+
+    partial void OnSelectedUserPortalAddressItemChanged(AddressSelectItem? oldValue, AddressSelectItem? newValue)
+    {
+        if (newValue is null)
+            return;
+
+        if (newValue.IsCustom)
+        {
+            CanShowCustomUserPortalAddressField = true;
+
+            ValidateAndProbeCustomUserPortalAddress();
+        }
+
+        else
+        {
+            CanShowCustomUserPortalAddressField = false;
+            CustomUserPortalAddress = null;
+            UserPortalAddressIsValid = true;
+
+            ScheduleUserPortalProbe(newValue.TargetURL, ProbeDebounceDelay);
+        }
+    }
+
+    partial void OnCustomUserPortalAddressChanged(string? oldValue, string? newValue)
+    {
+        if (CanShowCustomUserPortalAddressField is false)
+            return;
+
+        ValidateAndProbeCustomUserPortalAddress();
+    }
+
+    private void ValidateAndProbeCustomUserPortalAddress()
+    {
+        string? address = AddressValidation.NormaliseUserPortalAddress(CustomUserPortalAddress);
+
+        UserPortalAddressIsValid = address is not null;
+
+        if (UserPortalAddressIsValid)
+            ScheduleUserPortalProbe(address, ProbeDebounceDelay);
+
+        else
+            UserPortalProbe.ReportInvalidAddress(CustomUserPortalAddress);
+    }
+
+    // A Portal's Accounts Exist Only On Its Own Master Server, So The Portal Offered First Is The One That Belongs To The Master Server Chosen
+    private void PopulateUserPortalOptions(AddressSelectItem masterServer)
+    {
+        AddressSelectItem localItem = new ()
+        {
+            DisplayText = "localhost:5557",
+            TargetURL   = "localhost:5557"
+        };
+
+        AddressSelectItem officialItem = new ()
+        {
+            DisplayText = "portal.kongor.net",
+            TargetURL   = "portal.kongor.net"
+        };
+
+        AddressSelectItem customItem = new ()
+        {
+            DisplayText = "Custom Address ...",
+            TargetURL   = null
+        };
+
+        AddressSelectItem[] options = masterServer.IsCustom ? [customItem]
+            : masterServer.TargetURL?.Contains("localhost", StringComparison.OrdinalIgnoreCase) is true ? [localItem, officialItem, customItem]
+            : [officialItem, customItem];
+
+        AvailableUserPortalOptions.Clear();
+
+        foreach (AddressSelectItem option in options)
+            AvailableUserPortalOptions.Add(option);
+
+        SelectedUserPortalAddressItem = options[0];
     }
 
     private void PopulateCDNOptions(AddressSelectItem masterServer)
@@ -209,10 +309,28 @@ public partial class MainViewModel : ObservableObject
             CDNProbe.Start($"{AddressValidation.NormaliseCDNURL(address)}{ResolveDefaultClientVariant()}/manifest.json", delay);
     }
 
+    private void ScheduleUserPortalProbe(string? address, TimeSpan delay)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+            UserPortalProbe.Reset();
+
+        else
+            UserPortalProbe.Start(BuildUserPortalProbeURL(address), delay);
+    }
+
+    [RelayCommand]
+    private void TriggerImmediateUserPortalProbe()
+    {
+        string? address = SelectedUserPortalAddressItem?.IsCustom is true ? AddressValidation.NormaliseUserPortalAddress(CustomUserPortalAddress) : SelectedUserPortalAddressItem?.TargetURL;
+
+        if (address is not null)
+            ScheduleUserPortalProbe(address, TimeSpan.Zero);
+    }
+
     [RelayCommand]
     private void TriggerImmediateMasterServerProbe()
     {
-        if (AddressValidation.IsValidAddress(ActiveMasterServerAddress))
+        if (AddressValidation.IsValidMasterServerAddress(ActiveMasterServerAddress))
             ScheduleMasterServerProbe(ActiveMasterServerAddress, TimeSpan.Zero);
     }
 
@@ -223,31 +341,38 @@ public partial class MainViewModel : ObservableObject
             ScheduleCDNProbe(ActiveCDNAddress, TimeSpan.Zero);
     }
 
-    // The Game Client Talks To The Master Server Over Plain HTTP, So An Address Without A Scheme Is Probed Over HTTP Too, At The Master Server's Health Endpoint
-    private static string BuildMasterServerProbeURL(string address)
+    // The Probe Reaches The Master Server As The Game Client Does, Over HTTPS Or Over Plain HTTP, At The Master Server's Health Endpoint
+    internal static string BuildMasterServerProbeURL(string address)
     {
-        string baseURL = address.Contains("://", StringComparison.Ordinal) ? address : $"http://{address}";
+        (string hostAndPort, bool usesHTTPS) = AddressValidation.ReadMasterServerAddress(address);
 
-        return $"{baseURL.TrimEnd('/')}/health";
+        return $"{(usesHTTPS ? "https" : "http")}://{hostAndPort}/health";
     }
 
     private string? ActiveMasterServerAddress => SelectedMasterServerAddressItem?.IsCustom is true ? CustomMasterServerAddress : SelectedMasterServerAddressItem?.TargetURL;
 
     private string? ActiveCDNAddress => SelectedCDNAddressItem?.IsCustom is true ? CustomCDNAddress : SelectedCDNAddressItem?.TargetURL;
 
+    // The Probe Reaches The Portal As The Game Client Does, Over HTTPS, At The Portal's Health Endpoint
+    private static string BuildUserPortalProbeURL(string address)
+        => $"https://{address}/health";
+
+    /// <summary>
+    ///     The user portal's address the game client is started with, or NULL when a custom portal is blank or invalid, in which case the game starts without one.
+    /// </summary>
+    public string? ResolveActiveUserPortalAddress()
+    {
+        if (SelectedUserPortalAddressItem?.IsCustom is not true)
+            return SelectedUserPortalAddressItem?.TargetURL;
+
+        return AddressValidation.NormaliseUserPortalAddress(CustomUserPortalAddress);
+    }
+
     public string ResolveActiveCDNURL()
         => AddressValidation.NormaliseCDNURL(ActiveCDNAddress);
 
     private void LogLaunchParameters()
-    {
-        string address = ActiveMasterServerAddress ?? throw new NullReferenceException("Master Server Address Is NULL");
-
-        // The Game Client Does Not Understand "localhost" As A Valid Address, So We Need To Replace It With The Loopback Address "127.0.0.1" For Locally Hosted Master Servers
-        // We Also Want To Wait Until Reaching The Colon Before Replacing The Local IP Address, Otherwise "localhost" Appears In The Log With The "t" Missing From The End
-        address = address.Replace("localhost" + ":", IPAddress.Loopback.MapToIPv4() + ":");
-
-        Log(LogCategory.Parameters, $"-masterserver {address} -webserver {address} -messageserver {address}");
-    }
+        => Log(LogCategory.Parameters, string.Join(' ', BuildServiceArguments()));
 
     [RelayCommand]
     private Task LaunchGameClient()
@@ -276,35 +401,17 @@ public partial class MainViewModel : ObservableObject
             if (TryResolveGameExecutable(out FileInfo? executable) is false)
                 return;
 
-            string address = BuildMasterServerAddress();
+            if (await CheckPrerequisites() is false)
+                return;
+
+            string[] arguments = LaunchArguments.ForGameClient(BuildServiceArguments(), ModStacks.GameClient);
 
             WriteCustomConfiguration();
 
-            string[] resources =
-            [
-                // relative to executable directory (e.g. "D:\Games\HoN Game Client v4.10.1")
-                "base", // base resources; always needs to be loaded first; loaded automatically, but included for clarity
-                "game", // game resources; always needs to be loaded immediately after base resources
-                $"{FileSystem.RuntimeDirectoryName}/configuration", // custom configuration files to override default configuration; configuration file load order: 1) startup.cfg, 2) login.cfg, 3) init.cfg, 4) autoexec.cfg
-                $"{FileSystem.RuntimeDirectoryName}/updates", // custom resource files to override default game resources; reserved for game updates
-                $"{FileSystem.RuntimeDirectoryName}/extensions", // custom resource files to override default game resources; reserved for mods and extensions
+            Log(LogCategory.Parameters, string.Join(' ', arguments));
 
-                // relative to configuration directory (e.g. "C:\Users\KONGOR\Documents\Heroes Of Newerth x64")
-                "client" // the last path in the mod stack defines where user configuration files are saved to and loaded from
-            ];
-
-            Log(LogCategory.Parameters, $"-mod {string.Join(";", resources)}");
-
-            string[] arguments =
-            [
-                // services
-                $"-masterserver {address}",
-                $"-webserver {address}",
-                $"-messageserver {address}",
-
-                // resources
-                $"-mod {string.Join(";", resources)}"
-            ];
+            if (ResolveActiveUserPortalAddress() is null)
+                Log(LogCategory.Parameters, "No User Portal Is Set, So The Login Screen's Account Buttons Will Say So");
 
             await LaunchProcessAndExit(executable, arguments);
         }
@@ -383,27 +490,12 @@ public partial class MainViewModel : ObservableObject
             if (TryResolveGameExecutable(out FileInfo? executable) is false)
                 return;
 
-            string[] resources =
-            [
-                // relative to executable directory (e.g. "D:\Games\HoN Game Client v4.10.1")
-                "base", // base resources; always needs to be loaded first; loaded automatically, but included for clarity
-                "game", // game resources; always needs to be loaded immediately after base resources
-                "editor", // editor resources; loaded immediately after game resources to overlay editor tooling onto the game stack
-                $"{FileSystem.RuntimeDirectoryName}/configuration", // custom configuration files to override default configuration; configuration file load order: 1) startup.cfg, 2) login.cfg, 3) init.cfg, 4) autoexec.cfg
-                $"{FileSystem.RuntimeDirectoryName}/updates", // custom resource files to override default game resources; reserved for game updates
-                $"{FileSystem.RuntimeDirectoryName}/extensions", // custom resource files to override default game resources; reserved for mods and extensions
+            if (await CheckPrerequisites() is false)
+                return;
 
-                // relative to configuration directory (e.g. "C:\Users\KONGOR\Documents\Heroes Of Newerth x64")
-                "editor" // the last path in the mod stack defines where user configuration files are saved to and loaded from
-            ];
+            string[] arguments = LaunchArguments.ForMapEditor(ModStacks.MapEditor);
 
-            Log(LogCategory.Parameters, $"-mod {string.Join(";", resources)}");
-
-            string[] arguments =
-            [
-                // resources only; the editor has no use for the service endpoints
-                $"-mod {string.Join(";", resources)}"
-            ];
+            Log(LogCategory.Parameters, string.Join(' ', arguments));
 
             await LaunchProcessAndExit(executable, arguments);
         }
@@ -443,12 +535,21 @@ public partial class MainViewModel : ObservableObject
         return true;
     }
 
-    private string BuildMasterServerAddress()
+    /// <summary>
+    ///     The service arguments the game client is started with, for the selected master server and user portal, which are also the ones shown in the log.
+    /// </summary>
+    internal string[] BuildServiceArguments()
     {
         string address = ActiveMasterServerAddress ?? throw new NullReferenceException("Master Server Address Is NULL");
 
+        (string hostAndPort, bool usesHTTPS) = AddressValidation.ReadMasterServerAddress(address);
+
         // The Game Client Does Not Understand "localhost" As A Valid Address, So We Need To Replace It With The Loopback Address "127.0.0.1" For Locally Hosted Master Servers
-        return address.Replace("localhost", IPAddress.Loopback.MapToIPv4().ToString());
+        if (hostAndPort.Split(':')[0].Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            hostAndPort = $"{IPAddress.Loopback}{hostAndPort["localhost".Length..]}";
+
+        // The Portal Keeps "localhost", Unlike The Master Server's Address, Since Its Development Certificate Names "localhost"
+        return ServiceArguments.For(hostAndPort, usesHTTPS, ResolveActiveUserPortalAddress());
     }
 
     private void WriteCustomConfiguration()
@@ -494,20 +595,15 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LaunchProcessAndExit(FileInfo executable, string[] arguments)
     {
-        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        try
         {
-            try
-            {
-                UnixFileMode currentMode = File.GetUnixFileMode(executable.FullName);
+            // POSIX Systems Require The Execute Permission Bit To Be Explicitly Set For Downloaded Binaries To Run
+            ExecutePermission.Grant(executable.FullName);
+        }
 
-                // POSIX Systems Require The Execute Permission Bit To Be Explicitly Set For Downloaded Binaries To Run
-                File.SetUnixFileMode(executable.FullName, currentMode | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
-            }
-
-            catch (Exception exception)
-            {
-                Log(LogCategory.Executable, $@"Failed To Set POSIX Execution Permissions: {exception.Message}");
-            }
+        catch (Exception exception)
+        {
+            Log(LogCategory.Executable, $@"Failed To Set POSIX Execution Permissions: {exception.Message}");
         }
 
         Log(LogCategory.Command, $@"""{executable.FullName}"" {string.Join(" ", arguments)}");
@@ -526,8 +622,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        while (process.MainWindowHandle == IntPtr.Zero)
-            await Task.Delay(TimeSpan.FromMilliseconds(250));
+        await ProcessWindow.WaitUntilShown(process);
 
         Environment.Exit(0);
     }

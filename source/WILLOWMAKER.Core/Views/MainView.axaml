@@ -92,7 +92,8 @@
                     <Grid Grid.Row="0" Height="540" ColumnDefinitions="Auto, Auto, Auto">
                         <StackPanel Grid.Column="0" Width="300" />
 
-                        <StackPanel Grid.Column="1" Width="400" Margin="0, 160, 0, 0">
+                        <!-- The Form Is Centred Vertically, So That It Stays Centred And Fits However Many Custom Address Fields Show -->
+                        <StackPanel Grid.Column="1" Width="400" VerticalAlignment="Center">
                             <StackPanel.Styles>
                                 <!-- Stretch The Dropdown Items Across The Dropdown, So That The Shared Item Template Can Centre Each Address -->
                                 <Style Selector="ComboBoxItem">
@@ -124,6 +125,7 @@
                                        Classes.online="{Binding MasterServerProbe.Succeeded}"
                                        Classes.failed="{Binding MasterServerProbe.Failed}"
                                        Text="{Binding MasterServerProbe.StatusMessage}"
+                                       TextWrapping="Wrap"
                                        Width="400" Margin="0, 5, 0, 0"
                                        HorizontalAlignment="Center"
                                        TextAlignment="Center"
@@ -139,6 +141,23 @@
                                        Classes.online="{Binding CDNProbe.Succeeded}"
                                        Classes.failed="{Binding CDNProbe.Failed}"
                                        Text="{Binding CDNProbe.StatusMessage}"
+                                       TextWrapping="Wrap"
+                                       Width="400" Margin="0, 5, 0, 0"
+                                       HorizontalAlignment="Center"
+                                       TextAlignment="Center"
+                                       FontSize="11" />
+
+                            <Label Width="400" Margin="0, 10, 0, 5" HorizontalAlignment="Center" HorizontalContentAlignment="Center">User Portal</Label>
+
+                            <ComboBox Name="UserPortalOptionsDropdown" ItemsSource="{Binding AvailableUserPortalOptions}" SelectedItem="{Binding SelectedUserPortalAddressItem}" ItemTemplate="{StaticResource AddressSelectItemTemplate}" IsEnabled="{Binding UserPortalInputIsEnabled}" Width="400" HorizontalAlignment="Center" HorizontalContentAlignment="Stretch" />
+
+                            <TextBox Text="{Binding CustomUserPortalAddress}" Width="400" Margin="0, 10, 0, 0" HorizontalAlignment="Center" TextAlignment="Center" IsVisible="{Binding CanShowCustomUserPortalAddressField}" IsEnabled="{Binding UserPortalInputIsEnabled}" LostFocus="CustomUserPortalAddress_LostFocus" KeyDown="CustomUserPortalAddress_KeyDown" />
+
+                            <TextBlock Classes.probing="{Binding UserPortalProbe.InProgress}"
+                                       Classes.online="{Binding UserPortalProbe.Succeeded}"
+                                       Classes.failed="{Binding UserPortalProbe.Failed}"
+                                       Text="{Binding UserPortalProbe.StatusMessage}"
+                                       TextWrapping="Wrap"
                                        Width="400" Margin="0, 5, 0, 0"
                                        HorizontalAlignment="Center"
                                        TextAlignment="Center"

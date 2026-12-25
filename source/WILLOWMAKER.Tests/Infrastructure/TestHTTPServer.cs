@@ -1,11 +1,11 @@
 namespace WILLOWMAKER.Tests.Infrastructure;
 
 /// <summary>
-///     A minimal loopback HTTP server which answers every request with a fixed status code after an optional delay, and records the most recent request.
+///     A minimal loopback HTTP server which answers every request with a fixed status code, and with a redirect's target when there is one, after an optional delay, and records the most recent request.
 /// </summary>
 public sealed class TestHTTPServer : IAsyncDisposable
 {
-    private HttpListener Listener { get; } = new ();
+    private HttpListener Listener { get; }
 
     private Task ListenTask { get; }
 
@@ -15,12 +15,15 @@ public sealed class TestHTTPServer : IAsyncDisposable
 
     public string? LastRequestPath { get; private set; }
 
+    /// <summary>
+    ///     The target which the answers redirect to, or <see langword="null"/> for answers which name none.
+    /// </summary>
+    public string? RedirectTarget { get; set; }
+
     public TestHTTPServer(HttpStatusCode statusCode, TimeSpan responseDelay = default)
     {
-        BaseURL = $"http://127.0.0.1:{GetAvailablePort()}/";
-
-        Listener.Prefixes.Add(BaseURL);
-        Listener.Start();
+        Listener = StartListener(out string baseURL);
+        BaseURL  = baseURL;
 
         ListenTask = Task.Run(() => Listen(statusCode, responseDelay));
     }
@@ -50,19 +53,51 @@ public sealed class TestHTTPServer : IAsyncDisposable
         }
     }
 
-    private static async Task Respond(HttpListenerContext context, HttpStatusCode statusCode, TimeSpan responseDelay)
+    private async Task Respond(HttpListenerContext context, HttpStatusCode statusCode, TimeSpan responseDelay)
     {
         try
         {
             await Task.Delay(responseDelay);
 
             context.Response.StatusCode = (int) statusCode;
+
+            if (RedirectTarget is not null)
+                context.Response.RedirectLocation = RedirectTarget;
+
             context.Response.Close();
         }
 
         catch (Exception)
         {
             // The Client Abandoned The Request Before The Response Was Sent
+        }
+    }
+
+    /// <summary>
+    ///     Starts a listener on a loopback port which nothing else is listening on, and returns its address.
+    ///     Another test can take the port between the search and the start, so a start which fails is tried again on another port.
+    /// </summary>
+    public static HttpListener StartListener(out string baseURL)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            HttpListener listener = new ();
+
+            baseURL = $"http://127.0.0.1:{GetAvailablePort()}/";
+
+            listener.Prefixes.Add(baseURL);
+
+            try
+            {
+                listener.Start();
+
+                return listener;
+            }
+
+            catch (HttpListenerException) when (attempt < 10)
+            {
+                listener.Close();
+            }
         }
     }
 

@@ -6,6 +6,7 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SynchronisationIsIdle))]
     [NotifyPropertyChangedFor(nameof(MasterServerInputIsEnabled))]
     [NotifyPropertyChangedFor(nameof(CDNInputIsEnabled))]
+    [NotifyPropertyChangedFor(nameof(UserPortalInputIsEnabled))]
     [NotifyPropertyChangedFor(nameof(CanLaunchMapEditor))]
     [NotifyPropertyChangedFor(nameof(CanLaunchGameClient))]
     public partial bool SynchronisationIsActive { get; set; } = false;
@@ -82,7 +83,7 @@ public partial class MainViewModel : ObservableObject
 
             Manifest manifest = await ContentBroker.FetchManifest(variant, baseURL: cdnURL);
 
-            Log(LogCategory.Synchronise, $"INIT: Manifest Version {manifest.Version} Lists {manifest.Files.Count} File(s)");
+            Log(LogCategory.Synchronise, $"INIT: Manifest Lists {manifest.Files.Count} File(s) For Executable Version {manifest.VersionExecutable} With Resources Version {manifest.VersionResources}");
 
             int filesDownloaded  = 0;
             int filesDeleted     = 0;
@@ -163,6 +164,7 @@ public partial class MainViewModel : ObservableObject
 
                     case SynchronisationEventKind.DownloadFailed:
                     case SynchronisationEventKind.DeletionFailed:
+                    case SynchronisationEventKind.PermissionFailed:
                     {
                         Log(LogCategory.Synchronise, $"FAIL: {synchronisationEvent.Detail}");
 
@@ -252,13 +254,12 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>
     ///     Returns the bucket variant that matches the current client operating system.
-    ///     The GEMINI pipeline publishes <c>wac</c>, <c>lac</c>, and <c>mac</c> variants for the Windows, Linux, and macOS client distributions.
+    ///     The GEMINI pipeline publishes <c>wac</c> and <c>lac</c> variants for the Windows and Linux client distributions.
     /// </summary>
     private static string ResolveDefaultClientVariant()
     {
         return OperatingSystem.IsWindows() ? "wac"
              : OperatingSystem.IsLinux()   ? "lac"
-             : OperatingSystem.IsMacOS()   ? "mac"
              : throw new PlatformNotSupportedException($@"Unsupported Operating System: {Environment.OSVersion.Platform}");
     }
 
